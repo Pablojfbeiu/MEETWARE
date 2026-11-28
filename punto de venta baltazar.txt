@@ -1,0 +1,37 @@
+Software de punto de venta 
+
+*Apertura de caja 
+	-Fecha y hora de apertura 	
+	-La caja que se abrira 
+	-Nombre del cajero 
+	-Fondo con el que inicia 
+	-Apartado para ver las cajas habilitadas 
+*Ordenes de venta 
+	-Las ordenes de venta se deben de mostrar con fecha y hora de la creacion de la orden,folio o id de la orden, el importe total de la orden y la referencia(Esta referencia es usada en los pedidos a domicilio para poder vinvular la comanda con el ticket)
+	-Crear nuevo orde de venta en la caja señleccionada 
+	-Mostrar las ordenes que llevan en el dia 
+	-Filtro para fecha y hora
+	-Opcion de buscar por fecha y hora
+	-Completar la orden como venta de mostrador 
+	-En caso de cancelar la orden solo no se debeb de dar de baja pero se debe de poner el motivo por el cual se esta cancelando la orden
+	-Hay clientes especiales los cuales no pagan ese dia pero se debe de completar la venta y este se mostrara como credito en las ventas de mostrador  
+*Ventas de mosrtador
+	-En este apartado se muestran las ventas completadas en las ordenes de venta
+	-Se debe de mostrar la orden con la misma informacion solo omitiendo la hora 
+	-Filtros para ver las ventas de diferentes fechas
+	-Este apartado es para que se sume las ventas totales del dia  
+*Cierre de caja
+	-Apartado para crear el cierre de caja 
+	-Al momento de crear el apartado se debeb de mostrar una ventana modal donde se muestrre la fecha y hora en la que se hace el cierre (La cual no puede ser modificada), seleccionar en que caja se hara el cierre, un apartado con el fondo final donde se pondra el importe totakl de ventas las cuales se separara por secciones las cuales seran efectivo, transferencia, tarjeta y credito los cuales son los clientes que pagaran despues 
+	-Al momento de guardar este cierre se debeb de generar un reporte que debeb de contener lo siguiente:
+		Header:
+		-Nombre de la carniceria 
+		-La caja en la cual se hizo el cierre
+		-Fecha y hora del cierre y la apertura de la caja 
+		Cuerpo:
+		-Fondo inicial
+		-El fondo final que se ingreso desglosado en efectivo, trasferencia, tarjeta y credito 
+		-El total de ventas del dia la cual es la suma de todos los tickets 
+		-Mostrar si falta o sobra dinero 
+		-Mostrar la cantidad de tickets que se generaron 
+		-Este debe de estar en formatide ticket para poderlo imprimir 

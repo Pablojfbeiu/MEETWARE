@@ -1,0 +1,61 @@
+const { getDB } = require('../db/database')
+const bcrypt = require('bcryptjs')
+
+const ADMIN_MINUTES = 10
+const ADMIN_REQUIRED = 'Solo el administrador puede hacer esto. Desbloquea con el PIN de administrador.'
+
+function verifyUserPin(userId, pin, roles) {
+  const user = getDB().prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(userId)
+  if (!user) throw new Error('Usuario no encontrado')
+  if (roles && !roles.includes(user.role)) throw new Error('Este usuario no tiene permiso aquí')
+  if (!pin || !bcrypt.compareSync(String(pin), user.pin_hash)) throw new Error('PIN incorrecto')
+  return { id: user.id, name: user.name, role: user.role }
+}
+
+// El PIN basta para identificar al administrador (no hay que elegir usuario).
+function verifyAdminPin(pin) {
+  const admins = getDB().prepare("SELECT * FROM users WHERE role = 'admin' AND active = 1").all()
+  const admin = admins.find(a => pin && bcrypt.compareSync(String(pin), a.pin_hash))
+  if (!admin) throw new Error('PIN de administrador incorrecto')
+  return { id: admin.id, name: admin.name }
+}
+
+/**
+ * Desbloqueo de administrador por ventana (cada BrowserWindow tiene su propio permiso).
+ * Expira tras ADMIN_MINUTES sin usarse; cada operación protegida lo renueva.
+ */
+class AdminSessions {
+  constructor({ minutes = ADMIN_MINUTES, now = () => Date.now() } = {}) {
+    this.ttl = minutes * 60000
+    this.now = now
+    this.sessions = new Map()
+  }
+
+  unlock(key, pin) {
+    const admin = verifyAdminPin(pin)
+    this.sessions.set(key, { ...admin, until: this.now() + this.ttl })
+    return this.status(key)
+  }
+
+  lock(key) {
+    this.sessions.delete(key)
+  }
+
+  status(key) {
+    const s = this.sessions.get(key)
+    if (!s || s.until < this.now()) {
+      this.sessions.delete(key)
+      return null
+    }
+    return { id: s.id, name: s.name, until: s.until }
+  }
+
+  require(key) {
+    const s = this.status(key)
+    if (!s) throw new Error(ADMIN_REQUIRED)
+    this.sessions.get(key).until = this.now() + this.ttl
+    return s
+  }
+}
+
+module.exports = { verifyUserPin, verifyAdminPin, AdminSessions, ADMIN_REQUIRED }

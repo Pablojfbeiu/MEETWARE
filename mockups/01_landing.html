@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Meetware — Landing Page</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --color-bg: #F8FAFC; --color-surface: #FFFFFF; --color-surface-2: #1E293B;
+    --color-primary: #0F172A; --color-accent: #991B1B; --color-accent-h: #B91C1C;
+    --color-text: #0F172A; --color-text-2: #64748B; --color-border: #E2E8F0;
+    --color-success: #16A34A; --color-danger: #DC2626;
+    --font-sans: 'Inter', system-ui, sans-serif;
+    --radius: 8px; --radius-lg: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font-sans); background: var(--color-bg); color: var(--color-text); }
+
+  /* NAV */
+  nav { background: var(--color-surface); border-bottom: 1px solid var(--color-border); padding: 0 40px; display: flex; align-items: center; justify-content: space-between; height: 60px; position: sticky; top: 0; z-index: 100; }
+  .nav-logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--color-primary); text-decoration: none; }
+  .nav-logo span { color: var(--color-accent); font-weight: 300; }
+  .nav-links { display: flex; gap: 32px; }
+  .nav-links a { color: var(--color-text-2); text-decoration: none; font-size: 14px; font-weight: 500; }
+  .nav-links a:hover { color: var(--color-primary); }
+  .nav-cta { background: var(--color-accent); color: white; padding: 8px 20px; border-radius: var(--radius); font-size: 14px; font-weight: 600; text-decoration: none; }
+  .nav-cta:hover { background: var(--color-accent-h); }
+
+  /* HERO */
+  .hero { max-width: 1100px; margin: 0 auto; padding: 80px 40px 60px; display: grid; grid-template-columns: 1fr 1fr; gap: 60px; align-items: center; }
+  .hero-badge { display: inline-flex; align-items: center; gap: 6px; background: #FEF2F2; color: var(--color-accent); font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 100px; margin-bottom: 20px; }
+  .hero h1 { font-size: 44px; font-weight: 700; line-height: 1.15; color: var(--color-primary); margin-bottom: 16px; }
+  .hero h1 em { color: var(--color-accent); font-style: normal; }
+  .hero p { font-size: 18px; color: var(--color-text-2); line-height: 1.6; margin-bottom: 32px; }
+  .hero-actions { display: flex; gap: 12px; align-items: center; }
+  .btn-primary { background: var(--color-accent); color: white; padding: 14px 28px; border-radius: var(--radius); font-size: 15px; font-weight: 600; text-decoration: none; }
+  .btn-secondary { color: var(--color-text-2); font-size: 14px; text-decoration: none; }
+  .hero-note { margin-top: 16px; font-size: 12px; color: var(--color-text-2); }
+
+  /* HERO VISUAL */
+  .hero-visual { background: var(--color-surface-2); border-radius: var(--radius-lg); padding: 24px; box-shadow: 0 4px 24px rgba(0,0,0,0.15); }
+  .mini-caja { }
+  .mini-caja-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .mini-caja-header h3 { color: white; font-size: 14px; font-weight: 600; }
+  .mini-badge { background: #16A34A22; color: #4ade80; font-size: 11px; padding: 3px 8px; border-radius: 100px; }
+  .mini-products { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+  .mini-product { background: #334155; border-radius: 6px; padding: 12px; cursor: pointer; }
+  .mini-product:hover { background: #475569; }
+  .mini-product .name { color: #E2E8F0; font-size: 12px; font-weight: 500; margin-bottom: 4px; }
+  .mini-product .price { color: #94A3B8; font-size: 11px; font-family: 'JetBrains Mono', monospace; }
+  .mini-total { background: var(--color-accent); border-radius: 6px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; }
+  .mini-total .label { color: #FCA5A5; font-size: 12px; }
+  .mini-total .amount { color: white; font-size: 24px; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+
+  /* SECTION: PROBLEMA */
+  .section { max-width: 1100px; margin: 0 auto; padding: 60px 40px; }
+  .section-label { font-size: 12px; font-weight: 600; color: var(--color-accent); letter-spacing: 1.5px; text-transform: uppercase; margin-bottom: 12px; }
+  .section h2 { font-size: 32px; font-weight: 700; margin-bottom: 20px; }
+  .section p { font-size: 16px; color: var(--color-text-2); line-height: 1.7; max-width: 600px; }
+  .divider { border: none; border-top: 1px solid var(--color-border); }
+
+  /* FEATURES */
+  .features-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 40px; }
+  .feature-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 28px; }
+  .feature-icon { width: 40px; height: 40px; background: #FEF2F2; border-radius: 8px; display: flex; align-items: center; justify-content: center; margin-bottom: 16px; font-size: 20px; }
+  .feature-card h3 { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+  .feature-card p { font-size: 14px; color: var(--color-text-2); line-height: 1.6; }
+
+  /* TESTIMONIAL */
+  .testimonial { background: var(--color-surface-2); border-radius: var(--radius-lg); padding: 40px; text-align: center; }
+  .testimonial blockquote { font-size: 20px; color: #E2E8F0; line-height: 1.6; margin-bottom: 20px; font-style: italic; }
+  .testimonial cite { color: #64748B; font-size: 14px; }
+
+  /* CTA FINAL */
+  .cta-final { background: var(--color-accent); border-radius: var(--radius-lg); padding: 60px 40px; text-align: center; }
+  .cta-final h2 { font-size: 32px; font-weight: 700; color: white; margin-bottom: 16px; }
+  .cta-final p { color: #FCA5A5; font-size: 16px; margin-bottom: 32px; }
+  .btn-white { background: white; color: var(--color-accent); padding: 14px 32px; border-radius: var(--radius); font-size: 15px; font-weight: 700; text-decoration: none; display: inline-block; }
+  .cta-note { margin-top: 16px; color: #FCA5A5; font-size: 13px; }
+
+  /* FOOTER */
+  footer { background: var(--color-primary); color: #64748B; text-align: center; padding: 24px 40px; font-size: 13px; }
+  footer strong { color: #94A3B8; }
+
+  /* SCREEN NAV */
+  .screen-nav { background: #0F172A; padding: 8px 40px; display: flex; gap: 16px; font-size: 12px; }
+  .screen-nav a { color: #64748B; text-decoration: none; padding: 4px 8px; border-radius: 4px; }
+  .screen-nav a:hover { background: #1E293B; color: #94A3B8; }
+  .screen-nav a.active { background: #991B1B22; color: #F87171; }
+</style>
+</head>
+<body>
+
+<!-- Navegación entre mockups -->
+<div class="screen-nav">
+  <span style="color:#475569;font-weight:600;">Mockups:</span>
+  <a href="01_landing.html" class="active">Landing</a>
+  <a href="02_caja.html">Caja (POS)</a>
+  <a href="03_inventario.html">Inventario</a>
+  <a href="04_reportes.html">Reportes</a>
+  <a href="05_dashboard.html">Dashboard</a>
+</div>
+
+<nav>
+  <a href="#" class="nav-logo">
+    <svg width="28" height="28" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="10" fill="#1E293B"/><path d="M10 36V12L24 26L38 12V36" stroke="#E2E8F0" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><line x1="10" y1="38" x2="38" y2="38" stroke="#991B1B" stroke-width="3" stroke-linecap="round"/></svg>
+    meet<span>ware</span>
+  </a>
+  <div class="nav-links">
+    <a href="#">Funciones</a>
+    <a href="#">Precios</a>
+    <a href="#">Contacto</a>
+  </div>
+  <a href="#" class="nav-cta">Solicitar demostración</a>
+</nav>
+
+<!-- HERO -->
+<div class="hero">
+  <div>
+    <div class="hero-badge">🥩 Hecho para carnicerías</div>
+    <h1>El punto de venta que <em>entiende</em> tu carnicería.</h1>
+    <p>Controla tus cortes, registra ventas por kilo y cierra la caja en minutos. Sin internet, sin mensualidades, sin complicaciones.</p>
+    <div class="hero-actions">
+      <a href="#" class="btn-primary">Solicitar demostración</a>
+      <a href="#" class="btn-secondary">Ver cómo funciona →</a>
+    </div>
+    <p class="hero-note">✓ Compatible desde Windows 7 · ✓ Sin mensualidades · ✓ Instalación en 15 min</p>
+  </div>
+
+  <!-- Mini preview de la pantalla de caja -->
+  <div class="hero-visual">
+    <div class="mini-caja">
+      <div class="mini-caja-header">
+        <h3>Pantalla de Caja</h3>
+        <span class="mini-badge">● En vivo</span>
+      </div>
+      <div class="mini-products">
+        <div class="mini-product"><div class="name">Diezmillo</div><div class="price">$180/kg</div></div>
+        <div class="mini-product"><div class="name">Molida esp.</div><div class="price">$145/kg</div></div>
+        <div class="mini-product"><div class="name">Costilla</div><div class="price">$120/kg</div></div>
+        <div class="mini-product"><div class="name">Arrachera</div><div class="price">$220/kg</div></div>
+      </div>
+      <div class="mini-total">
+        <div><div class="label">Total a cobrar</div><div style="color:#FCA5A5;font-size:11px;font-family:'JetBrains Mono',monospace;">0.450 kg × $180</div></div>
+        <div class="amount">$81.00</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr class="divider">
+
+<!-- PROBLEMA -->
+<div class="section">
+  <div class="section-label">El problema</div>
+  <h2>Microsip no sabe lo que es una merma.</h2>
+  <p>Llevar el inventario de una carnicería en un sistema genérico es como intentar pesar carne con una regla. Al final del día, los números nunca cuadran — y el dueño no sabe si perdió o ganó.</p>
+</div>
+
+<hr class="divider">
+
+<!-- FEATURES -->
+<div class="section">
+  <div class="section-label">Solución</div>
+  <h2>Un sistema construido para carnicerías.</h2>
+  <div class="features-grid">
+    <div class="feature-card">
+      <div class="feature-icon">⚖️</div>
+      <h3>Venta por kilo, conectada a tu báscula</h3>
+      <p>El peso llega solo a la pantalla. Sin teclear, sin errores. Solo confirma y cobra.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">📦</div>
+      <h3>Inventario que entiende de carne</h3>
+      <p>Registra una media res y el sistema la convierte en cortes. Controla mermas y stock en tiempo real.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">📊</div>
+      <h3>Reportes que sí te dicen algo</h3>
+      <p>Qué cortes te dejan más, qué días vendes más y cómo va tu semana — sin contar a mano.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">📡</div>
+      <h3>Funciona sin internet</h3>
+      <p>Tu negocio no para si se va el internet. Todo queda guardado en tu computadora.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">🖥️</div>
+      <h3>En la computadora que ya tienes</h3>
+      <p>Compatible con Windows 7 en adelante. No necesitas comprar equipo nuevo.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">🔒</div>
+      <h3>Datos en tu negocio, no en la nube</h3>
+      <p>Tu información nunca sale de tu computadora. Respaldo fácil en USB cuando quieras.</p>
+    </div>
+  </div>
+</div>
+
+<hr class="divider">
+
+<!-- TESTIMONIAL -->
+<div class="section">
+  <div class="testimonial">
+    <blockquote>"Antes cerraba la caja con papel y calculadora. Ahora lo hago en 3 minutos y sé exactamente dónde quedó cada peso."</blockquote>
+    <cite>— Roberto M., Carnicería El Corriente, CDMX</cite>
+  </div>
+</div>
+
+<!-- CTA FINAL -->
+<div class="section">
+  <div class="cta-final">
+    <h2>Tu carnicería merece un sistema que la entienda.</h2>
+    <p>Sin tarjeta de crédito. Instalación en 15 minutos. Sin mensualidades.</p>
+    <a href="#" class="btn-white">Quiero probarlo gratis</a>
+    <p class="cta-note">Compatible con Windows 7, 8, 10 y 11</p>
+  </div>
+</div>
+
+<footer>
+  <strong>meetware</strong> — Hecho para carnicerías mexicanas. · contacto@meetware.mx
+</footer>
+
+</body>
+</html>

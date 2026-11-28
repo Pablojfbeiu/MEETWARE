@@ -1,0 +1,41 @@
+MEETWARE {{VERSION}} - VERSION DE PRUEBA PARA WINDOWS
+================================================
+
+COMO ABRIRLO
+1. Descomprime el zip completo (clic derecho > "Extraer todo...").
+   No lo abras desde dentro del zip: asi no funciona.
+2. Entra a la carpeta Meetware-{{VERSION}} y da doble clic en Meetware.exe.
+   Para tenerlo a la mano: clic derecho en Meetware.exe > Enviar a > Escritorio (crear acceso directo).
+3. Windows puede mostrar "Windows protegio su PC" porque el programa todavia no esta firmado.
+   Pulsa "Mas informacion" y despues "Ejecutar de todas formas".
+4. Si el Firewall de Windows pregunta, permite el acceso en "Redes privadas".
+   Lo usan las tablets de las tablas de carniceros.
+
+PRIMER ARRANQUE
+- Usuario: Admin   PIN: 1234
+  Cambialo en Configuracion > Usuarios antes de dejar que otros usen la computadora.
+- Ya viene creada la "Caja 1". El catalogo empieza vacio:
+  * Para traer los cortes de Microsip: copia el archivo .FDB a esta PC y usa
+    Configuracion > Datos > Importar de Microsip.
+  * O da de alta los cortes a mano en Catalogo.
+
+TABLAS DE CARNICEROS (opcional)
+- Conecta esta PC y las tablets al mismo Wi-Fi o modem.
+- En Configuracion > Tablas agrega las tablas. Ahi aparece la direccion que se abre en el
+  navegador de cada tablet (algo como http://192.168.1.20:4500/tabla.html).
+
+DONDE QUEDAN LOS DATOS
+- %APPDATA%\Meetware\meetware.db
+  (escribe %APPDATA%\Meetware en la barra de direcciones del Explorador de archivos)
+- Para empezar de cero: cierra Meetware y borra esa carpeta.
+- Respaldo: Configuracion > Datos > Exportar respaldo.
+
+REQUISITOS
+- Windows 7 SP1 o mas nuevo, de 64 bits.
+- Si en Windows 7 no abre, instala "Microsoft Visual C++ Redistributable 2015-2022 (x64)"
+  desde la pagina de Microsoft y vuelve a intentar.
+
+NOTAS DE ESTA VERSION DE PRUEBA
+- Es una carpeta portable, sin instalador. Se puede mover a donde quieras (por ejemplo C:\Meetware).
+- El icono es el generico de Electron. El instalador final tendra el icono de Meetware.
+- La bascula todavia no lee el peso: el peso se escribe a mano.

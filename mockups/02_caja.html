@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Meetware — Caja (POS)</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --color-bg: #F8FAFC; --color-surface: #FFFFFF; --color-surface-2: #1E293B;
+    --color-primary: #0F172A; --color-accent: #991B1B; --color-accent-h: #B91C1C;
+    --color-text: #0F172A; --color-text-2: #64748B; --color-border: #E2E8F0;
+    --color-success: #16A34A; --color-danger: #DC2626; --color-warning: #F59E0B;
+    --font-sans: 'Inter', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+    --radius: 8px; --radius-lg: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font-sans); background: var(--color-bg); color: var(--color-text); height: 100vh; overflow: hidden; }
+
+  /* LAYOUT */
+  .app { display: grid; grid-template-columns: 220px 1fr 340px; grid-template-rows: 50px 1fr; height: 100vh; }
+
+  /* TOPBAR */
+  .topbar { grid-column: 1 / -1; background: var(--color-surface-2); display: flex; align-items: center; padding: 0 16px; gap: 16px; border-bottom: 1px solid #334155; }
+  .topbar-logo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; color: white; }
+  .topbar-logo span { color: var(--color-accent); font-weight: 300; }
+  .topbar-spacer { flex: 1; }
+  .topbar-user { color: #94A3B8; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .topbar-dot { width: 8px; height: 8px; background: var(--color-success); border-radius: 50%; }
+  .topbar-time { font-family: var(--font-mono); font-size: 13px; color: #64748B; }
+
+  /* SIDEBAR */
+  .sidebar { background: var(--color-surface-2); padding: 12px 0; border-right: 1px solid #334155; }
+  .sidebar-item { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 8px; color: #64748B; font-size: 11px; cursor: pointer; border-left: 3px solid transparent; }
+  .sidebar-item:hover { color: #94A3B8; background: #ffffff08; }
+  .sidebar-item.active { color: white; background: #ffffff0a; border-left-color: var(--color-accent); }
+  .sidebar-icon { font-size: 20px; margin-bottom: 2px; }
+
+  /* PRODUCTOS AREA */
+  .products-area { padding: 16px; overflow-y: auto; background: var(--color-bg); }
+  .search-bar { background: white; border: 1px solid var(--color-border); border-radius: var(--radius); padding: 10px 14px; font-size: 14px; width: 100%; margin-bottom: 12px; font-family: var(--font-sans); outline: none; color: var(--color-text); }
+  .search-bar::placeholder { color: #94A3B8; }
+
+  /* Categorías */
+  .cats { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .cat { padding: 5px 14px; border-radius: 100px; font-size: 12px; font-weight: 500; border: 1px solid var(--color-border); background: white; cursor: pointer; color: var(--color-text-2); }
+  .cat.active { background: var(--color-accent); color: white; border-color: var(--color-accent); }
+
+  /* Grid de cortes */
+  .cuts-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .cut-card { background: white; border: 1px solid var(--color-border); border-radius: var(--radius); padding: 14px; cursor: pointer; transition: border-color 0.15s; }
+  .cut-card:hover { border-color: var(--color-accent); box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+  .cut-card.low-stock { border-left: 3px solid var(--color-warning); }
+  .cut-name { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .cut-price { font-size: 16px; font-weight: 700; font-family: var(--font-mono); color: var(--color-accent); }
+  .cut-stock { font-size: 11px; color: var(--color-text-2); margin-top: 4px; }
+  .cut-unit { font-size: 10px; color: #94A3B8; }
+
+  /* PANEL DERECHO: CARRITO */
+  .cart { background: white; border-left: 1px solid var(--color-border); display: flex; flex-direction: column; }
+  .cart-header { padding: 14px 16px; border-bottom: 1px solid var(--color-border); }
+  .cart-header h2 { font-size: 14px; font-weight: 600; }
+  .cart-cashier { font-size: 12px; color: var(--color-text-2); margin-top: 2px; }
+
+  /* Báscula widget */
+  .scale-widget { margin: 12px 16px; background: #0F172A; border-radius: var(--radius); padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; }
+  .scale-label { color: #64748B; font-size: 11px; }
+  .scale-weight { font-family: var(--font-mono); font-size: 28px; font-weight: 700; color: #4ade80; }
+  .scale-unit { color: #64748B; font-size: 12px; }
+  .scale-status { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #4ade80; margin-top: 4px; }
+
+  /* Items del carrito */
+  .cart-items { flex: 1; overflow-y: auto; padding: 8px 16px; }
+  .cart-item { display: flex; justify-content: space-between; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--color-border); }
+  .cart-item:last-child { border-bottom: none; }
+  .cart-item-name { font-size: 13px; font-weight: 500; }
+  .cart-item-detail { font-size: 12px; color: var(--color-text-2); font-family: var(--font-mono); margin-top: 2px; }
+  .cart-item-price { font-size: 14px; font-weight: 700; font-family: var(--font-mono); color: var(--color-primary); }
+  .cart-item-remove { color: #CBD5E1; font-size: 16px; cursor: pointer; margin-left: 8px; }
+  .cart-item-remove:hover { color: var(--color-danger); }
+
+  /* Cart empty state */
+  .cart-empty { text-align: center; padding: 40px 20px; color: var(--color-text-2); }
+  .cart-empty-icon { font-size: 32px; margin-bottom: 8px; }
+  .cart-empty p { font-size: 13px; }
+
+  /* Totales */
+  .cart-totals { padding: 12px 16px; border-top: 1px solid var(--color-border); background: #F8FAFC; }
+  .total-row { display: flex; justify-content: space-between; font-size: 13px; color: var(--color-text-2); margin-bottom: 6px; }
+  .total-row.main { font-size: 22px; font-weight: 700; color: var(--color-primary); font-family: var(--font-mono); margin-top: 8px; border-top: 1px solid var(--color-border); padding-top: 10px; }
+
+  /* Métodos de pago */
+  .payment-methods { padding: 12px 16px; }
+  .payment-label { font-size: 12px; font-weight: 500; color: var(--color-text-2); margin-bottom: 8px; }
+  .payment-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+  .pay-btn { padding: 8px 4px; border: 1px solid var(--color-border); border-radius: var(--radius); font-size: 12px; font-weight: 500; cursor: pointer; background: white; text-align: center; color: var(--color-text-2); }
+  .pay-btn.active { background: #0F172A; color: white; border-color: #0F172A; }
+
+  /* Botón cobrar */
+  .btn-cobrar { width: 100%; background: var(--color-accent); color: white; border: none; padding: 16px; border-radius: var(--radius); font-size: 16px; font-weight: 700; cursor: pointer; font-family: var(--font-sans); }
+  .btn-cobrar:hover { background: var(--color-accent-h); }
+  .btn-cobrar:disabled { background: #CBD5E1; cursor: not-allowed; }
+
+  /* SCREEN NAV */
+  .screen-nav { background: #0F172A; padding: 6px 16px; display: flex; gap: 12px; font-size: 11px; grid-column: 1/-1; }
+  .screen-nav a { color: #64748B; text-decoration: none; padding: 3px 8px; border-radius: 4px; }
+  .screen-nav a:hover { background: #1E293B; color: #94A3B8; }
+  .screen-nav a.active { background: #991B1B22; color: #F87171; }
+  .screen-nav .label { color: #475569; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Navegación mockups -->
+  <div class="screen-nav">
+    <span class="label">Mockups:</span>
+    <a href="01_landing.html">Landing</a>
+    <a href="02_caja.html" class="active">Caja (POS)</a>
+    <a href="03_inventario.html">Inventario</a>
+    <a href="04_reportes.html">Reportes</a>
+    <a href="05_dashboard.html">Dashboard</a>
+  </div>
+
+  <!-- Topbar -->
+  <div class="topbar">
+    <div class="topbar-logo">
+      <svg width="22" height="22" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="10" fill="#334155"/><path d="M10 36V12L24 26L38 12V36" stroke="#E2E8F0" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><line x1="10" y1="38" x2="38" y2="38" stroke="#991B1B" stroke-width="3" stroke-linecap="round"/></svg>
+      meet<span>ware</span>
+    </div>
+    <div class="topbar-spacer"></div>
+    <div class="topbar-time">Mar 02 Jun · 10:34 am</div>
+    <div class="topbar-user"><span class="topbar-dot"></span> Carlos (cajero)</div>
+  </div>
+
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div class="sidebar-item active"><span class="sidebar-icon">🛒</span>Caja</div>
+    <div class="sidebar-item"><span class="sidebar-icon">📦</span>Inventario</div>
+    <div class="sidebar-item"><span class="sidebar-icon">📊</span>Reportes</div>
+    <div class="sidebar-item"><span class="sidebar-icon">🥩</span>Catálogo</div>
+    <div class="sidebar-item"><span class="sidebar-icon">⚙️</span>Config</div>
+  </div>
+
+  <!-- Área de productos -->
+  <div class="products-area">
+    <input class="search-bar" type="text" placeholder="Buscar corte o escanear código...">
+    <div class="cats">
+      <div class="cat active">Todos</div>
+      <div class="cat">Res</div>
+      <div class="cat">Cerdo</div>
+      <div class="cat">Pollo</div>
+      <div class="cat">Especiales</div>
+    </div>
+    <div class="cuts-grid">
+      <!-- Cortes de res -->
+      <div class="cut-card">
+        <div class="cut-name">Diezmillo</div>
+        <div class="cut-price">$180</div>
+        <div class="cut-unit">por kg</div>
+        <div class="cut-stock">Stock: 4.2 kg</div>
+      </div>
+      <div class="cut-card">
+        <div class="cut-name">Molida especial</div>
+        <div class="cut-price">$145</div>
+        <div class="cut-unit">por kg</div>
+        <div class="cut-stock">Stock: 8.7 kg</div>
+      </div>
+      <div class="cut-card">
+        <div class="cut-name">Arrachera</div>
+        <div class="cut-price">$220</div>
+        <div class="cut-unit">por kg</div>
+        <div class="cut-stock">Stock: 2.1 kg</div>
+      </div>
+      <div class="cut-card low-stock">
+        <div class="cut-name">Costilla</div>
+        <div class="cut-price">$120</div>
+        <div class="cut-unit">por kg</div>
+        <div class="cut-stock" style="color:#F59E0B;">⚠ Solo 0.8 kg</div>
+      </div>
+      <div class="cut-card">
+        <div class="cut-name">Bistec primera</div>
+        <div class="cut-price">$195</div>
+        <div class="cut-unit">por kg</div>
+        <div class="cut-stock">Stock: 3.4 kg</div>
+      </div>
+      <div class="cut-card">
+        <div class="cut-name">Cecina</div>
+        <div class="cut-price">$210</div>
+        <div class="cut-unit">por kg</div>
+        <div class="cut-stock">Stock: 1.6 kg</div>
+      </div>
+      <div class="cut-card">
+        <div class="cut-name">Retazo</div>
+        <div class="cut-price">$85</div>
+        <div class="cut-unit">por kg</div>
+        <div class="cut-stock">Stock: 6.0 kg</div>
+      </div>
+      <div class="cut-card">
+        <div class="cut-name">Chambarete</div>
+        <div class="cut-price">$110</div>
+        <div class="cut-unit">por kg</div>
+        <div class="cut-stock">Stock: 2.3 kg</div>
+      </div>
+      <div class="cut-card">
+        <div class="cut-name">Chorizo (pieza)</div>
+        <div class="cut-price">$35</div>
+        <div class="cut-unit">por pieza</div>
+        <div class="cut-stock">Stock: 24 pzs</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Carrito / Panel de cobro -->
+  <div class="cart">
+    <div class="cart-header">
+      <h2>Venta en curso</h2>
+      <div class="cart-cashier">Cajero: Carlos · Turno matutino</div>
+    </div>
+
+    <!-- Widget de báscula -->
+    <!-- Note: el peso se actualiza en tiempo real desde el puerto serial -->
+    <div class="scale-widget">
+      <div>
+        <div class="scale-label">Báscula conectada</div>
+        <div class="scale-weight">0.450<span class="scale-unit"> kg</span></div>
+        <div class="scale-status">● Leyendo peso</div>
+      </div>
+      <div style="text-align:right">
+        <div style="color:#64748B;font-size:11px;">Corte seleccionado:</div>
+        <div style="color:white;font-size:13px;font-weight:600;margin-top:4px;">Diezmillo</div>
+        <div style="color:#4ade80;font-family:var(--font-mono);font-size:14px;margin-top:2px;">= $81.00</div>
+      </div>
+    </div>
+
+    <!-- Items en el carrito -->
+    <div class="cart-items">
+      <div class="cart-item">
+        <div>
+          <div class="cart-item-name">Molida especial</div>
+          <div class="cart-item-detail">1.200 kg × $145/kg</div>
+        </div>
+        <div style="display:flex;align-items:center;">
+          <div class="cart-item-price">$174.00</div>
+          <div class="cart-item-remove">×</div>
+        </div>
+      </div>
+      <div class="cart-item">
+        <div>
+          <div class="cart-item-name">Arrachera</div>
+          <div class="cart-item-detail">0.680 kg × $220/kg</div>
+        </div>
+        <div style="display:flex;align-items:center;">
+          <div class="cart-item-price">$149.60</div>
+          <div class="cart-item-remove">×</div>
+        </div>
+      </div>
+      <div class="cart-item">
+        <div>
+          <div class="cart-item-name">Chorizo</div>
+          <div class="cart-item-detail">3 piezas × $35</div>
+        </div>
+        <div style="display:flex;align-items:center;">
+          <div class="cart-item-price">$105.00</div>
+          <div class="cart-item-remove">×</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Totales -->
+    <div class="cart-totals">
+      <div class="total-row"><span>Subtotal</span><span style="font-family:var(--font-mono);">$428.60</span></div>
+      <div class="total-row"><span>Artículos</span><span>3 productos</span></div>
+      <div class="total-row main"><span>Total</span><span>$428.60</span></div>
+    </div>
+
+    <!-- Métodos de pago y botón cobrar -->
+    <div class="payment-methods">
+      <div class="payment-label">Forma de pago</div>
+      <div class="payment-btns">
+        <div class="pay-btn active">💵 Efectivo</div>
+        <div class="pay-btn">💳 Tarjeta</div>
+        <div class="pay-btn">📱 Transfer.</div>
+      </div>
+      <!-- Note: este botón registra la venta en SQLite y descuenta el inventario -->
+      <button class="btn-cobrar">Cobrar $428.60</button>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

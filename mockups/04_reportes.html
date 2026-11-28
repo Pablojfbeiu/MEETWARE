@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Meetware — Reportes</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --color-bg: #F8FAFC; --color-surface: #FFFFFF; --color-surface-2: #1E293B;
+    --color-primary: #0F172A; --color-accent: #991B1B; --color-accent-h: #B91C1C;
+    --color-text: #0F172A; --color-text-2: #64748B; --color-border: #E2E8F0;
+    --color-success: #16A34A; --color-danger: #DC2626; --color-warning: #F59E0B;
+    --font-sans: 'Inter', system-ui, sans-serif; --font-mono: 'JetBrains Mono', monospace;
+    --radius: 8px; --radius-lg: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font-sans); background: var(--color-bg); color: var(--color-text); }
+  .app { display: grid; grid-template-columns: 220px 1fr; grid-template-rows: auto 50px 1fr; min-height: 100vh; }
+  .screen-nav { grid-column:1/-1; background:#0F172A; padding:6px 16px; display:flex; gap:12px; font-size:11px; }
+  .screen-nav a { color:#64748B; text-decoration:none; padding:3px 8px; border-radius:4px; }
+  .screen-nav a:hover { background:#1E293B; color:#94A3B8; }
+  .screen-nav a.active { background:#991B1B22; color:#F87171; }
+  .screen-nav .label { color:#475569; font-weight:600; }
+  .topbar { grid-column:1/-1; background:var(--color-surface-2); display:flex; align-items:center; padding:0 16px; gap:16px; height:50px; border-bottom:1px solid #334155; }
+  .topbar-logo { display:flex; align-items:center; gap:8px; font-weight:700; font-size:16px; color:white; }
+  .topbar-logo span { color:var(--color-accent); font-weight:300; }
+  .topbar-spacer { flex:1; }
+  .topbar-user { color:#94A3B8; font-size:13px; display:flex; align-items:center; gap:8px; }
+  .topbar-dot { width:8px; height:8px; background:var(--color-success); border-radius:50%; }
+  .sidebar { background:var(--color-surface-2); padding:12px 0; border-right:1px solid #334155; }
+  .sidebar-item { display:flex; flex-direction:column; align-items:center; gap:4px; padding:12px 8px; color:#64748B; font-size:11px; cursor:pointer; border-left:3px solid transparent; }
+  .sidebar-item.active { color:white; background:#ffffff0a; border-left-color:var(--color-accent); }
+  .sidebar-icon { font-size:20px; }
+  .main { padding:24px; overflow-y:auto; }
+  .page-header { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:24px; }
+  .page-title { font-size:22px; font-weight:700; }
+  .page-subtitle { font-size:14px; color:var(--color-text-2); margin-top:4px; }
+  .btn { padding:9px 16px; border-radius:var(--radius); font-size:13px; font-weight:600; cursor:pointer; border:1px solid var(--color-border); background:white; color:var(--color-text-2); font-family:var(--font-sans); }
+  .btn.active { background:var(--color-primary); color:white; border-color:var(--color-primary); }
+  .period-btns { display:flex; gap:4px; }
+
+  /* KPIs */
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-bottom:24px; }
+  .kpi { background:white; border:1px solid var(--color-border); border-radius:var(--radius); padding:16px 20px; }
+  .kpi-label { font-size:12px; color:var(--color-text-2); margin-bottom:6px; }
+  .kpi-value { font-size:26px; font-weight:700; font-family:var(--font-mono); }
+  .kpi-delta { font-size:12px; margin-top:4px; }
+  .delta-up { color:var(--color-success); }
+  .delta-down { color:var(--color-danger); }
+
+  /* Gráfica (SVG visual) */
+  .charts-grid { display:grid; grid-template-columns:2fr 1fr; gap:16px; margin-bottom:24px; }
+  .chart-card { background:white; border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:20px; }
+  .chart-title { font-size:15px; font-weight:600; margin-bottom:4px; }
+  .chart-sub { font-size:12px; color:var(--color-text-2); margin-bottom:16px; }
+
+  /* Barras de ventas por día (SVG) */
+  .bar-chart { display:flex; align-items:flex-end; gap:10px; height:120px; padding-bottom:8px; border-bottom:1px solid var(--color-border); }
+  .bar-group { flex:1; display:flex; flex-direction:column; align-items:center; gap:4px; }
+  .bar { width:100%; background:var(--color-accent); border-radius:4px 4px 0 0; opacity:0.85; }
+  .bar.today { opacity:1; background:#0F172A; }
+  .bar-label { font-size:10px; color:var(--color-text-2); }
+  .bar-amount { font-size:10px; font-family:var(--font-mono); color:var(--color-text-2); }
+
+  /* Top cortes */
+  .top-cuts { display:flex; flex-direction:column; gap:10px; }
+  .cut-row { display:flex; justify-content:space-between; align-items:center; }
+  .cut-row-name { font-size:13px; font-weight:500; }
+  .cut-row-bar { flex:1; height:6px; background:var(--color-border); border-radius:3px; margin:0 12px; }
+  .cut-row-fill { height:6px; background:var(--color-accent); border-radius:3px; }
+  .cut-row-amount { font-size:12px; font-family:var(--font-mono); color:var(--color-text-2); white-space:nowrap; }
+
+  /* Ventas recientes */
+  table { width:100%; border-collapse:collapse; background:white; border-radius:var(--radius-lg); overflow:hidden; border:1px solid var(--color-border); }
+  thead th { background:#F8FAFC; padding:10px 16px; text-align:left; font-size:12px; font-weight:600; color:var(--color-text-2); border-bottom:1px solid var(--color-border); }
+  tbody td { padding:11px 16px; font-size:13px; border-bottom:1px solid var(--color-border); }
+  tbody tr:last-child td { border-bottom:none; }
+  tbody tr:hover td { background:#F8FAFC; }
+  .badge { display:inline-flex; padding:3px 9px; border-radius:100px; font-size:11px; font-weight:600; }
+  .badge-cash { background:#F0FDF4; color:#15803D; }
+  .badge-card { background:#EFF6FF; color:#1D4ED8; }
+  .badge-transfer { background:#FDF4FF; color:#7E22CE; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="screen-nav">
+    <span class="label">Mockups:</span>
+    <a href="01_landing.html">Landing</a>
+    <a href="02_caja.html">Caja (POS)</a>
+    <a href="03_inventario.html">Inventario</a>
+    <a href="04_reportes.html" class="active">Reportes</a>
+    <a href="05_dashboard.html">Dashboard</a>
+  </div>
+  <div class="topbar">
+    <div class="topbar-logo">
+      <svg width="22" height="22" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="10" fill="#334155"/><path d="M10 36V12L24 26L38 12V36" stroke="#E2E8F0" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><line x1="10" y1="38" x2="38" y2="38" stroke="#991B1B" stroke-width="3" stroke-linecap="round"/></svg>
+      meet<span>ware</span>
+    </div>
+    <div class="topbar-spacer"></div>
+    <div class="topbar-user"><span class="topbar-dot"></span> Roberto (dueño)</div>
+  </div>
+  <div class="sidebar">
+    <div class="sidebar-item"><span class="sidebar-icon">🛒</span>Caja</div>
+    <div class="sidebar-item"><span class="sidebar-icon">📦</span>Inventario</div>
+    <div class="sidebar-item active"><span class="sidebar-icon">📊</span>Reportes</div>
+    <div class="sidebar-item"><span class="sidebar-icon">🥩</span>Catálogo</div>
+    <div class="sidebar-item"><span class="sidebar-icon">⚙️</span>Config</div>
+  </div>
+  <div class="main">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Reportes</h1>
+        <p class="page-subtitle">Semana del 26 Mayo al 2 Junio 2026</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <div class="period-btns">
+          <button class="btn">Hoy</button>
+          <button class="btn active">Semana</button>
+          <button class="btn">Mes</button>
+        </div>
+        <button class="btn" style="border-color:var(--color-accent);color:var(--color-accent);">⬇ Exportar PDF</button>
+      </div>
+    </div>
+
+    <!-- KPIs -->
+    <div class="kpis">
+      <div class="kpi">
+        <div class="kpi-label">Ventas totales</div>
+        <div class="kpi-value" style="color:var(--color-primary)">$18,420</div>
+        <div class="kpi-delta delta-up">↑ 12% vs semana anterior</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Transacciones</div>
+        <div class="kpi-value" style="color:var(--color-primary)">247</div>
+        <div class="kpi-delta delta-up">↑ 8% vs semana anterior</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Ticket promedio</div>
+        <div class="kpi-value" style="color:var(--color-primary)">$74.57</div>
+        <div class="kpi-delta delta-up">↑ 3% vs semana anterior</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Mejor día</div>
+        <div class="kpi-value" style="font-size:16px;color:var(--color-primary)">Domingo</div>
+        <div class="kpi-delta" style="color:var(--color-text-2);">$4,210 en ventas</div>
+      </div>
+    </div>
+
+    <!-- Gráficas -->
+    <div class="charts-grid">
+      <!-- Ventas por día -->
+      <div class="chart-card">
+        <div class="chart-title">Ventas por día</div>
+        <div class="chart-sub">Esta semana · Total: $18,420</div>
+        <!-- Note: en la app real esto sería un componente recharts BarChart -->
+        <div class="bar-chart">
+          <div class="bar-group">
+            <div class="bar-amount">$2,100</div>
+            <div class="bar" style="height:50px;"></div>
+            <div class="bar-label">Lun</div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-amount">$1,850</div>
+            <div class="bar" style="height:44px;"></div>
+            <div class="bar-label">Mar</div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-amount">$2,400</div>
+            <div class="bar" style="height:57px;"></div>
+            <div class="bar-label">Mié</div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-amount">$2,800</div>
+            <div class="bar" style="height:67px;"></div>
+            <div class="bar-label">Jue</div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-amount">$3,060</div>
+            <div class="bar" style="height:73px;"></div>
+            <div class="bar-label">Vie</div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-amount">$2,000</div>
+            <div class="bar" style="height:48px;"></div>
+            <div class="bar-label">Sáb</div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-amount">$4,210</div>
+            <div class="bar today" style="height:100px;"></div>
+            <div class="bar-label" style="font-weight:600;color:var(--color-primary)">Dom ←hoy</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top cortes -->
+      <div class="chart-card">
+        <div class="chart-title">Cortes más vendidos</div>
+        <div class="chart-sub">Por ingresos esta semana</div>
+        <div class="top-cuts">
+          <div class="cut-row">
+            <div class="cut-row-name">Molida esp.</div>
+            <div class="cut-row-bar"><div class="cut-row-fill" style="width:100%"></div></div>
+            <div class="cut-row-amount">$4,640</div>
+          </div>
+          <div class="cut-row">
+            <div class="cut-row-name">Diezmillo</div>
+            <div class="cut-row-bar"><div class="cut-row-fill" style="width:82%"></div></div>
+            <div class="cut-row-amount">$3,816</div>
+          </div>
+          <div class="cut-row">
+            <div class="cut-row-name">Arrachera</div>
+            <div class="cut-row-bar"><div class="cut-row-fill" style="width:65%"></div></div>
+            <div class="cut-row-amount">$3,014</div>
+          </div>
+          <div class="cut-row">
+            <div class="cut-row-name">Bistec 1ra</div>
+            <div class="cut-row-bar"><div class="cut-row-fill" style="width:50%"></div></div>
+            <div class="cut-row-amount">$2,340</div>
+          </div>
+          <div class="cut-row">
+            <div class="cut-row-name">Costilla</div>
+            <div class="cut-row-bar"><div class="cut-row-fill" style="width:38%"></div></div>
+            <div class="cut-row-amount">$1,764</div>
+          </div>
+          <div class="cut-row">
+            <div class="cut-row-name">Chambarete</div>
+            <div class="cut-row-bar"><div class="cut-row-fill" style="width:20%"></div></div>
+            <div class="cut-row-amount">$924</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ventas recientes -->
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h2 style="font-size:16px;font-weight:600;">Ventas de hoy</h2>
+      <span style="font-size:12px;color:var(--color-text-2);">42 transacciones · $4,210 total</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Hora</th>
+          <th>Cajero</th>
+          <th>Productos</th>
+          <th>Pago</th>
+          <th>Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td style="font-family:var(--font-mono);color:var(--color-text-2);">10:32</td>
+          <td>Carlos</td>
+          <td style="color:var(--color-text-2);">Diezmillo, Molida esp., Chorizo</td>
+          <td><span class="badge badge-cash">Efectivo</span></td>
+          <td style="font-family:var(--font-mono);font-weight:600;">$428.60</td>
+        </tr>
+        <tr>
+          <td style="font-family:var(--font-mono);color:var(--color-text-2);">10:18</td>
+          <td>Carlos</td>
+          <td style="color:var(--color-text-2);">Arrachera</td>
+          <td><span class="badge badge-card">Tarjeta</span></td>
+          <td style="font-family:var(--font-mono);font-weight:600;">$198.00</td>
+        </tr>
+        <tr>
+          <td style="font-family:var(--font-mono);color:var(--color-text-2);">09:55</td>
+          <td>Carlos</td>
+          <td style="color:var(--color-text-2);">Bistec 1ra, Retazo</td>
+          <td><span class="badge badge-transfer">Transfer.</span></td>
+          <td style="font-family:var(--font-mono);font-weight:600;">$312.40</td>
+        </tr>
+        <tr>
+          <td style="font-family:var(--font-mono);color:var(--color-text-2);">09:40</td>
+          <td>María</td>
+          <td style="color:var(--color-text-2);">Molida esp., Pollo pierna</td>
+          <td><span class="badge badge-cash">Efectivo</span></td>
+          <td style="font-family:var(--font-mono);font-weight:600;">$276.50</td>
+        </tr>
+        <tr>
+          <td style="font-family:var(--font-mono);color:var(--color-text-2);">09:21</td>
+          <td>Carlos</td>
+          <td style="color:var(--color-text-2);">Costilla, Chambarete</td>
+          <td><span class="badge badge-cash">Efectivo</span></td>
+          <td style="font-family:var(--font-mono);font-weight:600;">$184.00</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+</body>
+</html>

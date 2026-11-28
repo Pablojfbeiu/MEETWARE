@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Meetware — Dashboard / Cierre de Caja</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --color-bg:#F8FAFC; --color-surface:#FFFFFF; --color-surface-2:#1E293B;
+    --color-primary:#0F172A; --color-accent:#991B1B; --color-accent-h:#B91C1C;
+    --color-text:#0F172A; --color-text-2:#64748B; --color-border:#E2E8F0;
+    --color-success:#16A34A; --color-danger:#DC2626; --color-warning:#F59E0B;
+    --font-sans:'Inter',system-ui,sans-serif; --font-mono:'JetBrains Mono',monospace;
+    --radius:8px; --radius-lg:12px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{font-family:var(--font-sans);background:var(--color-bg);color:var(--color-text);}
+  .app{display:grid;grid-template-columns:220px 1fr;grid-template-rows:auto 50px 1fr;min-height:100vh;}
+  .screen-nav{grid-column:1/-1;background:#0F172A;padding:6px 16px;display:flex;gap:12px;font-size:11px;}
+  .screen-nav a{color:#64748B;text-decoration:none;padding:3px 8px;border-radius:4px;}
+  .screen-nav a:hover{background:#1E293B;color:#94A3B8;}
+  .screen-nav a.active{background:#991B1B22;color:#F87171;}
+  .screen-nav .label{color:#475569;font-weight:600;}
+  .topbar{grid-column:1/-1;background:var(--color-surface-2);display:flex;align-items:center;padding:0 16px;gap:16px;height:50px;border-bottom:1px solid #334155;}
+  .topbar-logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px;color:white;}
+  .topbar-logo span{color:var(--color-accent);font-weight:300;}
+  .topbar-spacer{flex:1;}
+  .topbar-user{color:#94A3B8;font-size:13px;display:flex;align-items:center;gap:8px;}
+  .topbar-dot{width:8px;height:8px;background:var(--color-success);border-radius:50%;}
+  .sidebar{background:var(--color-surface-2);padding:12px 0;border-right:1px solid #334155;}
+  .sidebar-item{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 8px;color:#64748B;font-size:11px;cursor:pointer;border-left:3px solid transparent;}
+  .sidebar-item.active{color:white;background:#ffffff0a;border-left-color:var(--color-accent);}
+  .sidebar-icon{font-size:20px;}
+  .sidebar-divider{border-top:1px solid #334155;margin:8px 0;}
+  .main{padding:24px;overflow-y:auto;}
+
+  /* Dashboard */
+  .greeting{font-size:20px;font-weight:700;margin-bottom:4px;}
+  .greeting-sub{font-size:14px;color:var(--color-text-2);margin-bottom:24px;}
+
+  /* Alertas */
+  .alerts{display:flex;flex-direction:column;gap:8px;margin-bottom:24px;}
+  .alert{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:var(--radius);font-size:13px;}
+  .alert-warn{background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;}
+  .alert-info{background:#EFF6FF;border:1px solid #BFDBFE;color:#1E40AF;}
+
+  /* Cards resumen del día */
+  .day-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:24px;}
+  .day-card{background:white;border:1px solid var(--color-border);border-radius:var(--radius);padding:16px 20px;}
+  .day-card-label{font-size:12px;color:var(--color-text-2);margin-bottom:6px;}
+  .day-card-value{font-size:24px;font-weight:700;font-family:var(--font-mono);}
+
+  /* Dos columnas */
+  .two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px;}
+  .card{background:white;border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:20px;}
+  .card-title{font-size:15px;font-weight:600;margin-bottom:14px;}
+
+  /* Cierre de caja */
+  .cierre-row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--color-border);}
+  .cierre-row:last-child{border-bottom:none;}
+  .cierre-label{font-size:13px;color:var(--color-text-2);}
+  .cierre-value{font-family:var(--font-mono);font-size:14px;font-weight:600;}
+  .cierre-input{font-family:var(--font-mono);font-size:14px;border:1px solid var(--color-border);border-radius:6px;padding:5px 10px;width:110px;text-align:right;outline:none;}
+  .cierre-input:focus{border-color:var(--color-accent);}
+  .cierre-diff{font-family:var(--font-mono);font-size:13px;font-weight:600;}
+
+  /* Actividad reciente */
+  .activity{display:flex;flex-direction:column;gap:10px;}
+  .activity-item{display:flex;align-items:flex-start;gap:10px;}
+  .activity-dot{width:8px;height:8px;border-radius:50%;margin-top:5px;flex-shrink:0;}
+  .dot-sale{background:var(--color-success);}
+  .dot-entry{background:#3B82F6;}
+  .dot-alert{background:var(--color-warning);}
+  .activity-text{font-size:13px;line-height:1.4;}
+  .activity-time{font-size:11px;color:var(--color-text-2);margin-top:1px;}
+
+  .btn{padding:10px 20px;border-radius:var(--radius);font-size:14px;font-weight:600;cursor:pointer;border:none;font-family:var(--font-sans);}
+  .btn-accent{background:var(--color-accent);color:white;}
+  .btn-accent:hover{background:var(--color-accent-h);}
+  .btn-outline{background:white;border:1px solid var(--color-border);color:var(--color-text-2);}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="screen-nav">
+    <span class="label">Mockups:</span>
+    <a href="01_landing.html">Landing</a>
+    <a href="02_caja.html">Caja (POS)</a>
+    <a href="03_inventario.html">Inventario</a>
+    <a href="04_reportes.html">Reportes</a>
+    <a href="05_dashboard.html" class="active">Dashboard</a>
+  </div>
+  <div class="topbar">
+    <div class="topbar-logo">
+      <svg width="22" height="22" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="10" fill="#334155"/><path d="M10 36V12L24 26L38 12V36" stroke="#E2E8F0" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><line x1="10" y1="38" x2="38" y2="38" stroke="#991B1B" stroke-width="3" stroke-linecap="round"/></svg>
+      meet<span>ware</span>
+    </div>
+    <div class="topbar-spacer"></div>
+    <div class="topbar-user"><span class="topbar-dot"></span> Roberto (dueño)</div>
+  </div>
+  <div class="sidebar">
+    <div class="sidebar-item active"><span class="sidebar-icon">🏠</span>Inicio</div>
+    <div class="sidebar-item"><span class="sidebar-icon">🛒</span>Caja</div>
+    <div class="sidebar-item"><span class="sidebar-icon">📦</span>Inventario</div>
+    <div class="sidebar-item"><span class="sidebar-icon">📊</span>Reportes</div>
+    <div class="sidebar-item"><span class="sidebar-icon">🥩</span>Catálogo</div>
+    <div class="sidebar-divider"></div>
+    <div class="sidebar-item"><span class="sidebar-icon">⚙️</span>Config</div>
+  </div>
+
+  <div class="main">
+    <div class="greeting">Buenos días, Roberto 👋</div>
+    <div class="greeting-sub">Hoy es domingo 2 de junio · Tu día más fuerte. Tienes 42 ventas registradas.</div>
+
+    <!-- Alertas del día -->
+    <div class="alerts">
+      <div class="alert alert-warn">⚠️ <strong>Costilla</strong> con stock bajo — solo 0.8 kg disponibles. Considera surtir para el día de mañana.</div>
+      <div class="alert alert-info">📦 Entrada registrada esta mañana: <strong>Media res · 95 kg</strong> distribuida en 8 cortes.</div>
+    </div>
+
+    <!-- Cards del día -->
+    <div class="day-grid">
+      <div class="day-card">
+        <div class="day-card-label">Ventas hoy</div>
+        <div class="day-card-value" style="color:var(--color-primary)">$4,210</div>
+        <div style="font-size:12px;color:var(--color-success);margin-top:4px;">↑ 18% vs domingo pasado</div>
+      </div>
+      <div class="day-card">
+        <div class="day-card-label">Transacciones</div>
+        <div class="day-card-value" style="color:var(--color-primary)">42</div>
+        <div style="font-size:12px;color:var(--color-text-2);margin-top:4px;">Último: hace 12 min</div>
+      </div>
+      <div class="day-card">
+        <div class="day-card-label">Corte top hoy</div>
+        <div class="day-card-value" style="font-size:16px;color:var(--color-primary)">Molida esp.</div>
+        <div style="font-size:12px;color:var(--color-text-2);margin-top:4px;">$890 · 6.1 kg vendidos</div>
+      </div>
+      <div class="day-card">
+        <div class="day-card-label">Cajero activo</div>
+        <div class="day-card-value" style="font-size:16px;color:var(--color-primary)">Carlos</div>
+        <div style="font-size:12px;color:var(--color-success);margin-top:4px;">● En caja desde 8:00 am</div>
+      </div>
+    </div>
+
+    <!-- Cierre + Actividad -->
+    <div class="two-col">
+      <!-- Cierre de caja -->
+      <!-- Note: el dueño llena el efectivo físico y el sistema calcula la diferencia -->
+      <div class="card">
+        <div class="card-title">Cerrar el día</div>
+        <div class="cierre-row">
+          <span class="cierre-label">Ventas en efectivo (sistema)</span>
+          <span class="cierre-value">$2,840.00</span>
+        </div>
+        <div class="cierre-row">
+          <span class="cierre-label">Efectivo físico en caja</span>
+          <input class="cierre-input" type="text" value="2,840.00" placeholder="0.00">
+        </div>
+        <div class="cierre-row">
+          <span class="cierre-label">Ventas con tarjeta</span>
+          <span class="cierre-value">$990.00</span>
+        </div>
+        <div class="cierre-row">
+          <span class="cierre-label">Transferencias</span>
+          <span class="cierre-value">$380.00</span>
+        </div>
+        <div class="cierre-row" style="margin-top:4px;">
+          <span class="cierre-label" style="font-weight:600;color:var(--color-primary)">Diferencia</span>
+          <span class="cierre-diff" style="color:var(--color-success)">$0.00 ✓</span>
+        </div>
+        <button class="btn btn-accent" style="width:100%;margin-top:16px;">Cerrar el día</button>
+        <div style="font-size:12px;color:var(--color-text-2);text-align:center;margin-top:8px;">El cierre guarda el reporte y hace respaldo automático.</div>
+      </div>
+
+      <!-- Actividad reciente -->
+      <div class="card">
+        <div class="card-title">Actividad reciente</div>
+        <div class="activity">
+          <div class="activity-item">
+            <div class="activity-dot dot-sale"></div>
+            <div>
+              <div class="activity-text"><strong>Venta $428.60</strong> — Diezmillo, Molida esp., Chorizo · Carlos</div>
+              <div class="activity-time">10:32 am</div>
+            </div>
+          </div>
+          <div class="activity-item">
+            <div class="activity-dot dot-sale"></div>
+            <div>
+              <div class="activity-text"><strong>Venta $198.00</strong> — Arrachera · Carlos</div>
+              <div class="activity-time">10:18 am</div>
+            </div>
+          </div>
+          <div class="activity-item">
+            <div class="activity-dot dot-alert"></div>
+            <div>
+              <div class="activity-text">⚠️ Stock bajo: <strong>Costilla</strong> llegó a 0.8 kg</div>
+              <div class="activity-time">10:05 am</div>
+            </div>
+          </div>
+          <div class="activity-item">
+            <div class="activity-dot dot-sale"></div>
+            <div>
+              <div class="activity-text"><strong>Venta $312.40</strong> — Bistec 1ra, Retazo · Carlos</div>
+              <div class="activity-time">09:55 am</div>
+            </div>
+          </div>
+          <div class="activity-item">
+            <div class="activity-dot dot-entry"></div>
+            <div>
+              <div class="activity-text">📦 Entrada: Media res 95 kg · distribuida en 8 cortes · Roberto</div>
+              <div class="activity-time">08:12 am</div>
+            </div>
+          </div>
+          <div class="activity-item">
+            <div class="activity-dot dot-sale"></div>
+            <div>
+              <div class="activity-text"><strong>Venta $276.50</strong> — Molida esp., Pollo pierna · María</div>
+              <div class="activity-time">09:40 am</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
