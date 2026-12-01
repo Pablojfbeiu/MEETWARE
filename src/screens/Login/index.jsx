@@ -133,7 +133,9 @@ function Places({ user }) {
     try {
       const p = await window.electronAPI.getPlaces()
       const list = [
-        ...(p.office ? [{ type: 'oficina', name: 'Administración', hint: 'Cortes, inventario, reportes y configuración', icon: ChartIcon, available: true }] : []),
+        ...(p.office ? [user.role === 'admin'
+          ? { type: 'oficina', name: 'Administración', hint: 'Cortes, inventario, reportes y configuración', icon: ChartIcon, available: true }
+          : { type: 'oficina', name: 'Entradas', hint: 'Registrar la mercancía que llega', icon: ChartIcon, available: true }] : []),
         ...p.registers.map(r => ({ type: 'caja', register: r, name: r.name, hint: registerHint(r, user), icon: CashIcon, available: r.available })),
         ...p.stations.map(s => ({ type: 'tabla', station: s, name: s.name, hint: stationHint(s), icon: ClipboardIcon, available: true })),
       ]

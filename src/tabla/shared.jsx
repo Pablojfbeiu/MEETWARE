@@ -1,5 +1,7 @@
 // Piezas comunes de las pantallas web (tabla de despacho, toma de pedidos y preparación).
 import { useState } from 'react'
+import Kbd from '../components/Kbd'
+import { useShortcuts, useNumberPad } from '../utils/shortcuts'
 import { fmt } from '../utils/format'
 
 export const TOKEN = 'meetware.tabla.token'
@@ -43,16 +45,19 @@ export const GRAY = `${BTN} bg-[#252525] hover:bg-[#333] text-[#DDD]`
 export const INPUT = 'w-full bg-[#141414] border border-[#2A2A2A] rounded-lg px-3 py-3 text-base text-white placeholder-[#555] focus:outline-none focus:border-[#C0392B]'
 
 // Teclado numérico para kilos o piezas. Sin price_cents (preparación) no muestra precios.
-export function Cantidad({ product, value: initial, title, confirmLabel, onCancel, onConfirm }) {
+// onRemove (opcional): quitar el producto con Supr.
+export function Cantidad({ product, value: initial, title, confirmLabel, onCancel, onConfirm, onRemove }) {
   const [value, setValue] = useState(initial)
   const isKg = product.unit === 'kg'
   const n = parseFloat(value) || 0
   const priced = product.price_cents != null
-  const key = (k) => setValue(v => {
-    if (k === '←') return v.slice(0, -1)
-    if (k === '.' && (v.includes('.') || !isKg)) return v
-    return v === '0' && k !== '.' ? k : v + k
-  })
+  const pad = useNumberPad(setValue, { decimals: isKg })
+  useShortcuts({
+    Enter: n > 0 ? () => onConfirm(value) : null,
+    Escape: onCancel,
+    ...(onRemove ? { Delete: onRemove } : {}),
+    '*': pad.anyKey,
+  }, { modal: true })
 
   return (
     <div className="fixed inset-0 bg-black/80 flex items-end sm:items-center justify-center z-40">
@@ -67,17 +72,20 @@ export function Cantidad({ product, value: initial, title, confirmLabel, onCance
         </div>
         {isKg && (
           <div className="grid grid-cols-4 gap-2 mb-2">
-            {['0.25', '0.5', '0.75', '1'].map(v => <button key={v} onClick={() => setValue(v)} className={`${GRAY} py-3 text-sm`}>{v} kg</button>)}
+            {['0.25', '0.5', '0.75', '1'].map(v => <button key={v} onClick={() => pad.preset(v)} className={`${GRAY} py-3 text-sm`}>{v} kg</button>)}
           </div>
         )}
         <div className="grid grid-cols-3 gap-2">
           {['7', '8', '9', '4', '5', '6', '1', '2', '3', isKg ? '.' : '', '0', '←'].map((k, i) => (
-            k ? <button key={i} onClick={() => key(k)} className={`${GRAY} py-4 text-2xl`}>{k}</button> : <div key={i} />
+            k ? <button key={i} onClick={() => pad.press(k)} className={`${GRAY} py-4 text-2xl`}>{k}</button> : <div key={i} />
           ))}
         </div>
+        {onRemove && (
+          <button onClick={onRemove} className="w-full mt-3 py-2 text-sm text-[#E5533D]">Quitar de la orden<Kbd>Supr</Kbd></button>
+        )}
         <div className="grid grid-cols-2 gap-2 mt-3">
-          <button onClick={onCancel} className={`${GRAY} py-4`}>Cancelar</button>
-          <button onClick={() => onConfirm(value)} className={`${RED} py-4`}>{confirmLabel || (n > 0 ? 'Agregar' : 'Quitar')}</button>
+          <button onClick={onCancel} className={`${GRAY} py-4`}>Cancelar<Kbd>Esc</Kbd></button>
+          <button onClick={() => onConfirm(value)} className={`${RED} py-4`}>{confirmLabel || (n > 0 ? 'Agregar' : 'Quitar')}{n > 0 && <Kbd>Enter</Kbd>}</button>
         </div>
       </div>
     </div>

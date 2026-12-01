@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import usePosStore from '../../stores/posStore'
 import useAppStore from '../../stores/appStore'
 import { Field, MoneyInput, ErrorText, BTN_PRIMARY } from '../../components/ui'
+import Kbd from '../../components/Kbd'
 import { CashIcon } from '../../components/icons'
 import { fmtLongDateTime, toCents, now } from '../../utils/format'
 import { refreshAlerts } from '../../utils/session'
@@ -60,7 +61,7 @@ export default function OpenRegister() {
           </Field>
           <ErrorText>{error}</ErrorText>
           <button onClick={handleOpen} disabled={busy} className={`${BTN_PRIMARY} w-full py-3 text-base font-semibold`}>
-            {busy ? 'Abriendo...' : 'Abrir caja'}
+            {busy ? 'Abriendo...' : 'Abrir caja'}<Kbd>Enter</Kbd>
           </button>
         </div>
       </div>

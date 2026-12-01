@@ -1,4 +1,5 @@
 const { getDB } = require('../db/database')
+const { enqueue } = require('./printQueue')
 const { applyMovement } = require('./inventory')
 const { requireActiveList, priceFor } = require('./priceLists')
 const { localDate, round3, PAYMENT_METHODS } = require('./helpers')
@@ -85,6 +86,7 @@ function resolvePayment(db, total, { payment_method, paid_cents = 0, customer_id
     if (!customer) throw new Error('Cliente no encontrado')
     const abono = Math.min(paid, total)
     const owed = total - abono
+    if (owed > 0 && !customer.credit_allowed) throw new Error('El dueño no ha autorizado crédito para este cliente')
     if (customer.credit_limit_cents > 0 && customer.balance_cents + owed > customer.credit_limit_cents) {
       throw new Error('La venta excede el límite de crédito del cliente')
     }
@@ -164,7 +166,7 @@ function createStationOrder({ station_id, user_id, items, reference = null, note
   const db = getDB()
   const id = db.transaction(() => {
     const station = db.prepare(`
-      SELECT st.*, r.kind AS register_kind, r.active AS register_active
+      SELECT st.*, r.name AS register_name, r.kind AS register_kind, r.active AS register_active
       FROM stations st JOIN registers r ON r.id = st.register_id WHERE st.id = ?
     `).get(station_id)
     if (!station || !station.active) throw new Error('Tabla no disponible')
@@ -174,11 +176,14 @@ function createStationOrder({ station_id, user_id, items, reference = null, note
     if (!user || !allowedRoles(station).includes(user.role)) throw new Error('Usuario sin permiso para despachar')
 
     const session = db.prepare("SELECT id FROM cash_sessions WHERE register_id = ? AND status = 'open'").get(station.register_id)
-    return insertSale(db, {
-      cash_session_id: session?.id ?? null, register_id: station.register_id, station_id: station.id,
+    if (!session) throw new Error(`${station.register_name} está cerrada. Pide que la abran para poder mandar.`)
+    const saleId = insertSale(db, {
+      cash_session_id: session.id, register_id: station.register_id, station_id: station.id,
       customer_id: null, user_id: null, prepared_by: user.id, reference: cleanText(reference), notes: cleanText(notes),
       price_list_id: null, ...orderFields(rest, { requirePedido: station.register_kind === 'pedidos' }),
     }, buildLines(db, items))
+    enqueue(db, saleId, station.register_id) // se imprime sola en la impresora de su caja
+    return saleId
   })()
   return getById(id)
 }
@@ -187,9 +192,11 @@ function createStationOrder({ station_id, user_id, items, reference = null, note
 function getQueue(registerId) {
   return getDB().prepare(`
     SELECT s.*, st.name AS station_name, pb.name AS prepared_by_name, rb.name AS ready_by_name, cu.name AS customer_name,
+           pj.status AS print_status, pj.error AS print_error,
            (SELECT COUNT(*) FROM sale_items si WHERE si.sale_id = s.id) AS item_count
     FROM sales s
     LEFT JOIN stations st ON st.id = s.station_id
+    LEFT JOIN print_jobs pj ON pj.sale_id = s.id
     LEFT JOIN users pb    ON pb.id = s.prepared_by
     LEFT JOIN users rb    ON rb.id = s.ready_by
     LEFT JOIN customers cu ON cu.id = s.customer_id
@@ -467,7 +474,8 @@ function cancel(id, reason, user_id = null) {
  *  status | statuses[]  — pending / completed / cancelled
  *  cash_session_id, search (folio, referencia o cliente)
  */
-function getAll(filters = {}) {
+// viewer ({ user_id, kind }) lo pone main.js: sus propias ventas y las órdenes de su tipo de caja.
+function getAll(filters = {}, viewer = null) {
   const db = getDB()
   const {
     date, from, to, time_from, time_to, date_field = 'created',
@@ -489,6 +497,10 @@ function getAll(filters = {}) {
   }
 
   if (cash_session_id) { where.push('s.cash_session_id = ?'); params.push(cash_session_id) }
+  if (viewer) {
+    where.push("((s.status <> 'pending' AND cs.user_id = ?) OR (s.status <> 'completed' AND r.kind = ?))")
+    params.push(viewer.user_id, viewer.kind)
+  }
   if (search) {
     where.push('(s.folio LIKE ? OR s.reference LIKE ? OR cu.name LIKE ?)')
     const like = `%${search}%`
@@ -537,8 +549,13 @@ function getById(id) {
   return sale
 }
 
-function countPending() {
-  return getDB().prepare("SELECT COUNT(*) AS n FROM sales WHERE status = 'pending'").get().n
+function countPending(viewer = null) {
+  return getDB().prepare(`
+    SELECT COUNT(*) AS n FROM sales s
+    LEFT JOIN cash_sessions cs ON cs.id = s.cash_session_id
+    LEFT JOIN registers r      ON r.id  = COALESCE(s.register_id, cs.register_id)
+    WHERE s.status = 'pending' AND (? IS NULL OR r.kind = ?)
+  `).get(viewer?.kind ?? null, viewer?.kind ?? null).n
 }
 
 module.exports = {

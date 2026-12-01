@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react'
+import Kbd from '../../components/Kbd'
+import { useShortcuts, useSearchFocus, useNumberPad } from '../../utils/shortcuts'
+import { matchProducts, pickProduct } from '../../utils/search'
 import usePosStore from '../../stores/posStore'
 import useAppStore from '../../stores/appStore'
 import PaymentModal from '../../components/PaymentModal'
@@ -73,12 +76,13 @@ export default function Sell({ navigate }) {
   }
 
   // Enter en la búsqueda: clave exacta (principal o alterna) o único resultado → pedir cantidad.
-  function searchEnter(e) {
-    const q = search.trim()
-    if (!q) return
-    const byCode = products.find(p => p.code === q || p.alt_codes?.includes(q))
-    const target = byCode || (filtered.length === 1 ? filtered[0] : null)
-    if (target) { e?.target?.blur(); openQty(target); setSearch('') }
+  function searchKey(e) {
+    if (e.key === 'Escape') setSearch('')
+    if (e.key !== 'Enter') return
+    e.preventDefault() // que este mismo Enter no confirme la cantidad
+    if (e.repeat) return
+    const target = pickProduct(products, search, filtered)
+    if (target) { e.target.blur(); openQty(target); setSearch('') }
   }
 
   // ─── Cantidad / peso ─────────────────────────────────────────────
@@ -129,12 +133,17 @@ export default function Sell({ navigate }) {
 
   // ─── Derivados ───────────────────────────────────────────────────
   const categories = ['all', ...new Set(products.map(p => p.category).filter(Boolean))]
-  const q = search.trim().toLowerCase()
-  const filtered = products.filter(p =>
-    (catFilter === 'all' || p.category === catFilter) &&
-    (!q || p.name.toLowerCase().includes(q) || (p.code || '').toLowerCase().startsWith(q) ||
-      (p.alt_codes || []).some(c => c.toLowerCase() === q))
-  )
+  const filtered = matchProducts(products.filter(p => catFilter === 'all' || p.category === catFilter), search)
+  const finder = useSearchFocus(!!qtyModal || payOpen || orderOpen || !!done)
+
+  useShortcuts({
+    F2: finder.select,
+    F4: cart.length ? () => setPayOpen(true) : null,
+    F7: () => navigate('closings'),
+    F8: cart.length ? () => setOrderOpen(true) : null,
+    F9: () => navigate('orders'),
+    '*': finder.typeAnywhere,
+  })
 
   return (
     <div className="h-full flex flex-col bg-[#1A1A1A] overflow-hidden">
@@ -150,11 +159,11 @@ export default function Sell({ navigate }) {
         </span>
         <div className="flex-1" />
         <button onClick={() => navigate('orders')} className="text-xs text-[#888] hover:text-white flex items-center gap-1.5 px-2 py-1.5 rounded hover:bg-[#222]">
-          <ClipboardIcon className="w-4 h-4" /> Órdenes
+          <ClipboardIcon className="w-4 h-4" /> Órdenes<Kbd>F9</Kbd>
         </button>
         <button onClick={() => navigate('closings')}
           className="text-xs text-[#E5533D] hover:text-white flex items-center gap-1.5 px-2 py-1.5 rounded hover:bg-[#3A1A1A]">
-          <LockIcon className="w-4 h-4" /> Cierre de caja
+          <LockIcon className="w-4 h-4" /> Cierre de caja<Kbd>F7</Kbd>
         </button>
       </div>
 
@@ -167,11 +176,12 @@ export default function Sell({ navigate }) {
             <div className="relative">
               <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#555]" />
               <input
-                type="text" placeholder="Buscar corte o clave (Enter para agregar)..." value={search}
+                ref={finder.ref} type="text" aria-label="Buscar corte o clave" autoComplete="off" placeholder="Buscar corte o clave (Enter para agregar)..." value={search}
                 onChange={e => setSearch(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && searchEnter(e)}
-                className="w-full bg-[#222] border border-[#2A2A2A] rounded pl-9 pr-3 py-2 text-sm text-white placeholder-[#555] focus:outline-none focus:border-[#C0392B]"
+                onKeyDown={searchKey}
+                className="w-full bg-[#222] border border-[#2A2A2A] rounded pl-9 pr-14 py-2 text-sm text-white placeholder-[#555] focus:outline-none focus:border-[#C0392B]"
               />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#888]"><Kbd>F2</Kbd></span>
             </div>
           </div>
 
@@ -310,11 +320,11 @@ export default function Sell({ navigate }) {
             <div className="px-4 pb-4 space-y-2">
               <button onClick={() => setPayOpen(true)} disabled={cart.length === 0}
                 className={`${BTN_PRIMARY} w-full py-3 text-base font-bold`}>
-                {cart.length === 0 ? 'Cobrar' : `Cobrar ${fmt(total)}`}
+                {cart.length === 0 ? 'Cobrar' : `Cobrar ${fmt(total)}`}<Kbd>F4</Kbd>
               </button>
               <button onClick={() => setOrderOpen(true)} disabled={cart.length === 0}
                 className={`${BTN_SECONDARY} w-full py-2.5 text-sm`}>
-                {editingOrder ? 'Guardar cambios de la orden' : 'Guardar como orden (pedido)'}
+                {editingOrder ? 'Guardar cambios de la orden' : 'Guardar como orden (pedido)'}<Kbd>F8</Kbd>
               </button>
             </div>
           </div>
@@ -369,26 +379,12 @@ export default function Sell({ navigate }) {
 function QtyModal({ product, price, stock, value, setValue, onCancel, onConfirm }) {
   const isKg = product.unit === 'kg'
 
-  function key(k) {
-    setValue(v => {
-      if (k === '←') return v.slice(0, -1)
-      if (k === '.' && (v.includes('.') || !isKg)) return v
-      if (v === '0' && k !== '.') return k
-      return v + k
-    })
-  }
-
-  useEffect(() => {
-    const onKey = (e) => {
-      if (/^[0-9]$/.test(e.key)) key(e.key)
-      else if (e.key === '.' || e.key === ',') key('.')
-      else if (e.key === 'Backspace') key('←')
-      else if (e.key === 'Enter') { e.preventDefault(); if (parseFloat(value) > 0) onConfirm() }
-      else if (e.key === 'Escape') onCancel()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [value])
+  const pad = useNumberPad(setValue, { decimals: isKg })
+  useShortcuts({
+    Enter: parseFloat(value) > 0 ? onConfirm : null,
+    Escape: onCancel,
+    '*': pad.anyKey,
+  }, { modal: true })
 
   const qty = parseFloat(value) || 0
   const available = stock ? stock.stock : null
@@ -427,7 +423,7 @@ function QtyModal({ product, price, stock, value, setValue, onCancel, onConfirm 
         {isKg && (
           <div className="grid grid-cols-4 gap-1 px-3 pt-3">
             {[0.25, 0.5, 0.75, 1].map(v => (
-              <button key={v} onClick={() => setValue(String(v))}
+              <button key={v} onClick={() => pad.preset(v)}
                 className="bg-[#2A2A2A] hover:bg-[#333] text-[#888] hover:text-white text-xs py-2 rounded transition-colors">
                 {v} kg
               </button>
@@ -437,23 +433,23 @@ function QtyModal({ product, price, stock, value, setValue, onCancel, onConfirm 
 
         <div className="grid grid-cols-3 gap-1 p-3">
           {['7', '8', '9', '4', '5', '6', '1', '2', '3', '0'].map(k => (
-            <button key={k} onClick={() => key(k)}
+            <button key={k} onClick={() => pad.press(k)}
               className="bg-[#252525] hover:bg-[#333] text-white font-semibold text-xl py-3.5 rounded transition-colors">
               {k}
             </button>
           ))}
           {isKg ? (
-            <button onClick={() => key('.')} className="bg-[#252525] hover:bg-[#333] text-white font-semibold text-xl py-3.5 rounded transition-colors">.</button>
+            <button onClick={() => pad.press('.')} className="bg-[#252525] hover:bg-[#333] text-white font-semibold text-xl py-3.5 rounded transition-colors">.</button>
           ) : <div />}
-          <button onClick={() => key('←')} aria-label="Borrar"
+          <button onClick={() => pad.press('←')} aria-label="Borrar"
             className="bg-[#252525] hover:bg-[#333] text-[#888] hover:text-white py-3.5 rounded transition-colors flex items-center justify-center">
             <BackspaceIcon className="w-5 h-5" />
           </button>
         </div>
 
         <div className="grid grid-cols-2 gap-2 px-3 pb-3">
-          <button onClick={onCancel} className={`${BTN_SECONDARY} py-3 text-sm`}>Cancelar</button>
-          <button onClick={onConfirm} disabled={!(qty > 0)} className={`${BTN_PRIMARY} py-3 text-sm`}>Agregar</button>
+          <button onClick={onCancel} className={`${BTN_SECONDARY} py-3 text-sm`}>Cancelar<Kbd>Esc</Kbd></button>
+          <button onClick={onConfirm} disabled={!(qty > 0)} className={`${BTN_PRIMARY} py-3 text-sm`}>Agregar<Kbd>Enter</Kbd></button>
         </div>
       </div>
     </div>
@@ -483,17 +479,18 @@ function SaveOrderModal({ editing, customers, total, onClose, onSave }) {
     <Modal
       title={editing ? `Orden ${editing.folio}` : 'Guardar como orden'}
       subtitle="Queda pendiente de cobro. El inventario se descuenta al cobrarla."
+      keys={{ F4: busy ? null : save }}
       onClose={busy ? null : onClose}
       footer={
         <button onClick={save} disabled={busy} className={`${BTN_PRIMARY} w-full py-3 font-semibold`}>
-          {busy ? 'Guardando...' : `Guardar orden · ${fmt(total)}`}
+          {busy ? 'Guardando...' : `Guardar orden · ${fmt(total)}`}<Kbd>F4</Kbd>
         </button>
       }
     >
       <div className="p-5 space-y-4">
         <Field label="Referencia" hint="Para pedidos a domicilio: número de comanda, nombre o dirección.">
           <input autoFocus value={reference} onChange={e => setReference(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && save()}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.repeat && !busy) { e.preventDefault(); save() } }}
             placeholder="Ej. Comanda 15 · Sra. Pérez, calle Juárez 12" className={INPUT} />
         </Field>
         <Field label="Cliente (opcional)">
@@ -516,11 +513,7 @@ function SaveOrderModal({ editing, customers, total, onClose, onSave }) {
 function DoneModal({ sale, kind, onPrint, onClose }) {
   const [printing, setPrinting] = useState(false)
 
-  useEffect(() => {
-    const onKey = (e) => (e.key === 'Enter' || e.key === 'Escape') && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useShortcuts({ Enter: onClose, Escape: onClose, F9: printing ? null : print }, { modal: true })
 
   async function print() {
     setPrinting(true)
@@ -556,10 +549,10 @@ function DoneModal({ sale, kind, onPrint, onClose }) {
 
         <div className="grid grid-cols-2 gap-2 mt-5">
           <button onClick={print} disabled={printing} className={`${BTN_SECONDARY} py-3 text-sm flex items-center justify-center gap-2`}>
-            <PrinterIcon className="w-4 h-4" /> {printing ? 'Imprimiendo...' : 'Imprimir ticket'}
+            <PrinterIcon className="w-4 h-4" /> {printing ? 'Imprimiendo...' : 'Imprimir'}<Kbd>F9</Kbd>
           </button>
           <button onClick={onClose} className={`${BTN_PRIMARY} py-3 text-sm`}>
-            {isOrder ? 'Listo' : 'Nueva venta'}
+            {isOrder ? 'Listo' : 'Nueva venta'}<Kbd>Enter</Kbd>
           </button>
         </div>
       </div>

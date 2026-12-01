@@ -23,6 +23,7 @@ const stations  = require('../electron/services/stations')
 const users     = require('../electron/services/usersService')
 const { AdminSessions, Logins } = require('../electron/services/auth')
 const access = require('../electron/services/access')
+const printQueue = require('../electron/services/printQueue')
 const { createTablaServer } = require('../electron/server/tablaServer')
 const http = require('http')
 const os = require('os')
@@ -544,13 +545,21 @@ test('la tabla manda órdenes solo a su caja y la cajera las cobra', () => {
   const tabla = stations.create({ name: 'Tabla 1', register_id: 1 })
   const juan = users.create({ name: 'Juan', role: 'carnicero', pin: '5555' })
 
-  // Caja cerrada: la orden espera en la cola de su caja.
+  // Sin abrir su caja no se manda nada (aunque otra caja sí esté abierta).
+  openCaja(caja2.id)
+  assert.throws(() => sales.createStationOrder({
+    station_id: tabla.id, user_id: juan.id, items: [{ product_id: p.id, quantity: 1.5 }],
+  }), /Caja 1 está cerrada/)
+  assert.equal(sales.getQueue(1).length, 0)
+  assert.equal(getDB().prepare('SELECT COUNT(*) AS n FROM print_jobs').get().n, 0)
+
+  const s = openCaja()
   const order = sales.createStationOrder({
     station_id: tabla.id, user_id: juan.id, items: [{ product_id: p.id, quantity: 1.5 }],
     register_id: caja2.id, // se ignora: la tabla solo manda a su caja
   })
   assert.equal(order.status, 'pending')
-  assert.equal(order.cash_session_id, null)
+  assert.equal(order.cash_session_id, s.id)
   assert.equal(order.register_name, 'Caja 1')
   assert.equal(order.station_name, 'Tabla 1')
   assert.equal(order.prepared_by_name, 'Juan')
@@ -561,7 +570,6 @@ test('la tabla manda órdenes solo a su caja y la cajera las cobra', () => {
 
   assert.throws(() => cash.open({ register_id: 1, user_id: juan.id, pin: '5555' }), /carnicero no puede abrir caja/)
 
-  const s = openCaja()
   const done = sales.complete(order.id, { cash_session_id: s.id, payment_method: 'tarjeta' })
   assert.equal(done.status, 'completed')
   assert.equal(done.user_name, 'Admin')
@@ -574,6 +582,7 @@ test('una tabla de pedidos exige domicilio o para recoger con sus datos', () => 
   const p = kg('Costilla', 12000)
   const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
   const tabla = stations.create({ name: 'Tabla pedidos', register_id: pedidos.id })
+  openCaja(pedidos.id)
   const items = [{ product_id: p.id, quantity: 2 }]
   const send = (extra) => sales.createStationOrder({ station_id: tabla.id, user_id: 1, items, ...extra })
 
@@ -585,6 +594,8 @@ test('una tabla de pedidos exige domicilio o para recoger con sus datos', () => 
   assert.equal(o.contact_address, 'Juárez 12')
   assert.equal(sales.getQueue(pedidos.id)[0].contact_name, 'Sra. Pérez')
 
+  cash.close({ session_id: cash.getOpen()[0].id, declared: {} })
+  assert.throws(() => send(pedidoOk()), /Pedidos está cerrada/)
   assert.throws(() => registers.update(pedidos.id, { active: false }), /tablas que mandan órdenes/)
 })
 
@@ -639,7 +650,12 @@ test('servidor de tablas: PIN, cortes, orden y nada fuera de la página de la ta
     const prods = await request(port, 'GET', '/api/tabla/products', { token })
     assert.equal(prods.body.find(x => x.id === p.id).code, '20')
 
-    const sent = await request(port, 'POST', '/api/tabla/orders', { token, body: { items: [{ product_id: p.id, quantity: 0.5 }] } })
+    const order = { token, body: { items: [{ product_id: p.id, quantity: 0.5 }] } }
+    assert.equal((await request(port, 'GET', '/api/tabla/me', { token })).body.register_open, false)
+    assert.match((await request(port, 'POST', '/api/tabla/orders', order)).body.error, /Caja 1 está cerrada/)
+    openCaja()
+    assert.equal((await request(port, 'GET', '/api/tabla/me', { token })).body.register_open, true)
+    const sent = await request(port, 'POST', '/api/tabla/orders', order)
     assert.equal(sent.status, 200)
     assert.equal(sent.body.register_name, 'Caja 1')
     assert.equal(sent.body.total_cents, 15000)
@@ -715,6 +731,8 @@ test('la secretaria levanta pedidos por web con teléfono y hora; en mostrador n
   const lupita = users.create({ name: 'Lupita', role: 'secretaria', pin: '7777' })
   const juan = users.create({ name: 'Juan', role: 'carnicero', pin: '5555' })
   const items = [{ product_id: p.id, quantity: 1 }]
+  openCaja()
+  openCaja(pedidos.id)
 
   assert.deepEqual(stations.allowedRoles(stations.getById(web.id)), ['carnicero_pedidos', 'secretaria', 'admin'])
   assert.throws(() => sales.createStationOrder({ station_id: web.id, user_id: juan.id, items, ...pedidoOk() }), /sin permiso/) // el de caja no manda a pedidos
@@ -745,6 +763,7 @@ test('preparación: orden de entrega, peso real, cobrados sin cambios, deshacer 
   const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
   const web = stations.create({ name: 'Pedidos web', register_id: pedidos.id })
   const pedro = users.create({ name: 'Pedro', role: 'carnicero_pedidos', pin: '6666' })
+  const turno = openCaja(pedidos.id)
   const make = (deliver_at, quantity = 1) => sales.createStationOrder({
     station_id: web.id, user_id: 1, items: [{ product_id: bistec.id, quantity }], ...pedidoOk({ deliver_at }),
   })
@@ -772,7 +791,7 @@ test('preparación: orden de entrega, peso real, cobrados sin cambios, deshacer 
   assert.equal(sales.markReady(early.id, { user_id: pedro.id }).prep_status, 'listo')
 
   // Ya cobrado: se puede marcar hecho, pero no cambiar cantidades.
-  const s = openCaja(pedidos.id)
+  const s = turno
   sales.complete(late.id, { cash_session_id: s.id, payment_method: 'transferencia' })
   const lateItem = late.items[0].id
   assert.throws(() => sales.markReady(late.id, { items: [{ item_id: lateItem, quantity: 2 }] }), /ya se cobró/)
@@ -789,6 +808,7 @@ test('la comanda lleva folio, tipo, hora, cliente y cortes, sin precios', () => 
   const p = kg('Arrachera <marinada>', 30000)
   const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
   const web = stations.create({ name: 'Pedidos web', register_id: pedidos.id })
+  openCaja(pedidos.id)
   const o = sales.createStationOrder({
     station_id: web.id, user_id: 1, items: [{ product_id: p.id, quantity: 1.5 }],
     ...pedidoOk({ notes: 'Sin grasa' }),
@@ -827,6 +847,8 @@ test('servidor: la secretaria levanta el pedido y el carnicero de preparación l
     assert.equal(prepInfo.kind, 'preparacion')
     assert.deepEqual(prepInfo.roles, ['carnicero_pedidos', 'admin'])
 
+    openCaja()
+    openCaja(pedidos.id)
     const cajera = (await login(web, lupita, '7777')).body.token
     assert.ok(cajera)
     const me = await request(port, 'GET', '/api/tabla/me', { token: cajera })
@@ -899,6 +921,13 @@ test('cada puesto abre solo lo suyo y lo que no está permitido es del dueño', 
   assert.deepEqual(names(lupita), [false, ['Pedidos'], ['Tabla pedidos']])
   assert.deepEqual(names(juan), [false, [], ['Tabla caja']])
   assert.deepEqual(names(pedro), [false, [], ['Preparación', 'Tabla pedidos']])
+  const beto = mk('Beto', 'encargado', '5555')
+  assert.deepEqual(names(beto), [true, [], []])
+  access.check('purchase:register', beto)
+  for (const channel of ['sale:register', 'inventory:adjust', 'inventory:getStock', 'products:update', 'cash:open', 'reports:daily']) {
+    assert.throws(() => access.check(channel, beto), /no tiene permiso/, channel)
+  }
+  assert.throws(() => cash.open({ register_id: 1, user_id: beto.id, pin: '5555' }), /Encargado no puede abrir/)
   assert.deepEqual(names(dueno), [true, ['Caja 1', 'Pedidos'], ['Preparación', 'Tabla caja', 'Tabla pedidos']])
 
   access.check('auth:users', null)
@@ -939,11 +968,56 @@ test('solo quien abrió la caja (o el dueño) la usa, la cierra y cancela sus ve
   assert.throws(() => access.requireSale(ana, sale.id), /otra persona/)
 
   const web = stations.create({ name: 'Tabla pedidos', register_id: pedidos.id })
+  openCaja(pedidos.id)
   const order = sales.createStationOrder({ station_id: web.id, user_id: 1, items, ...pedidoOk() })
   assert.throws(() => access.requireSale(rosa, order.id), /otra caja/)
 
   assert.equal(cash.getAll({ user_id: ana.id }).length, 0)
   assert.equal(cash.getAll({ user_id: rosa.id }).length, 1)
+})
+
+test('empleadas: sin costos, solo sus ventas, y el crédito lo autoriza el dueño', () => {
+  const p = kg('Bistec', 20000, { stock: 20, cost_cents: 12000 })
+  const rosa = users.create({ name: 'Rosa', role: 'cajero', pin: '1111' })
+  const ana = users.create({ name: 'Ana', role: 'cajero', pin: '2222' })
+  const lupita = users.create({ name: 'Lupita', role: 'secretaria', pin: '3333' })
+  const dueno = { id: 1, role: 'admin' }
+  const caja2 = registers.create({ name: 'Caja 2' })
+  const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
+  const items = [{ product_id: p.id, quantity: 1 }]
+  const s1 = cash.open({ register_id: 1, user_id: rosa.id, pin: '1111' })
+  const s2 = cash.open({ register_id: caja2.id, user_id: ana.id, pin: '2222' })
+  const mine = sales.register({ cash_session_id: s1.id, items, payment_method: 'tarjeta' })
+  const other = sales.register({ cash_session_id: s2.id, items, payment_method: 'tarjeta' })
+  const order = sales.createOrder({ cash_session_id: s2.id, items })
+  const web = stations.create({ name: 'Tabla pedidos', register_id: pedidos.id })
+  openCaja(pedidos.id)
+  const pedido = sales.createStationOrder({ station_id: web.id, user_id: 1, items, ...pedidoOk() })
+
+  const seen = (u) => sales.getAll({}, access.salesViewer(u)).map(x => x.id).sort((a, b) => a - b)
+  assert.deepEqual(seen(rosa), [mine.id, order.id])
+  assert.deepEqual(seen(lupita), [pedido.id])
+  assert.deepEqual(seen(dueno), [mine.id, other.id, order.id, pedido.id])
+  assert.equal(sales.countPending(access.salesViewer(rosa)), 1)
+  assert.equal(sales.countPending(), 2)
+  assert.throws(() => access.requireSale(rosa, other.id), /otra persona/)
+  assert.throws(() => access.requireRegister(rosa, pedidos.id), /no es de tu puesto/)
+  access.requireRegister(lupita, pedidos.id)
+
+  assert.equal('unit_cost_cents' in access.saleFor(rosa, mine).items[0], false)
+  assert.equal(access.saleFor(dueno, mine).items[0].unit_cost_cents, 12000)
+
+  const sent = { name: 'Amiga', phone: '33', credit_limit_cents: 999999, credit_allowed: true, active: 1 }
+  assert.deepEqual(access.customerData(rosa, sent), { name: 'Amiga', phone: '33', address: undefined })
+  assert.equal(access.customerData(dueno, sent).credit_limit_cents, 999999)
+  assert.throws(() => access.check('customers:delete', rosa), /no tiene permiso/)
+
+  // Límite 0 = sin límite, por eso hace falta que el dueño autorice el crédito.
+  const amiga = customers.create({ name: 'Amiga', credit_allowed: false })
+  const fiar = () => sales.register({ cash_session_id: s1.id, items, payment_method: 'credito', customer_id: amiga.id })
+  assert.throws(fiar, /no ha autorizado crédito/)
+  customers.update(amiga.id, { credit_allowed: true })
+  assert.equal(fiar().payment_method, 'credito')
 })
 
 test('entrar con PIN: se bloquea tras 5 errores y aplica los cambios del dueño al momento', () => {
@@ -1022,6 +1096,116 @@ test('la migración 008 pasa a pedidos a quien ya trabajaba con pedidos y conser
   assert.deepEqual(db.prepare('SELECT pin_hash, active FROM users WHERE id = 14').get(), { pin_hash: 'h4', active: 0 })
   assert.equal(sales.getById(1).user_name, 'Lupita')
   assert.equal(db.pragma('foreign_key_check').length, 0)
+})
+
+test('buscar productos: clave exacta primero, sin acentos y sin elegir cuando hay duda', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/utils/search.js'), 'utf8')
+  const { matchProducts, pickProduct } = await import('data:text/javascript;charset=utf-8,' + encodeURIComponent(src))
+  const list = [
+    { id: 1, name: 'Bistec 10 piezas', code: '101', alt_codes: [] },
+    { id: 2, name: 'Jamón', code: '10', alt_codes: ['JAM'] },
+    { id: 3, name: 'Costilla de res', code: null, alt_codes: [] },
+    { id: 4, name: 'Costilla de cerdo', code: '205' },
+  ]
+  assert.deepEqual(matchProducts(list, '10').map(p => p.id), [2, 1])
+  assert.equal(pickProduct(list, ' 10 ').id, 2)
+  assert.equal(pickProduct(list, 'jam').id, 2)
+  assert.equal(pickProduct(list, 'JAMON').id, 2)
+  assert.equal(pickProduct(list, 'costilla'), null)
+  assert.equal(pickProduct(list, 'costilla de c').id, 4)
+  assert.equal(pickProduct(list, ''), null)
+  assert.equal(pickProduct([list[0]], ''), null)
+  assert.equal(matchProducts(list, '').length, 4)
+})
+
+// ─── Impresión automática de órdenes ────────────────────────────────
+
+const jobOf = (saleId) => getDB().prepare('SELECT * FROM print_jobs WHERE sale_id = ?').get(saleId)
+
+function printSetup() {
+  const p = kg('Bistec', 20000, { stock: 10 })
+  const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
+  const caja = stations.create({ name: 'Tabla caja', register_id: 1 })
+  const web = stations.create({ name: 'Tabla pedidos', register_id: pedidos.id })
+  const items = [{ product_id: p.id, quantity: 1.5 }]
+  openCaja()
+  openCaja(pedidos.id)
+  return {
+    pedidos,
+    toCaja: (extra) => sales.createStationOrder({ station_id: caja.id, user_id: 1, items, ...extra }),
+    toPedidos: () => sales.createStationOrder({ station_id: web.id, user_id: 1, items, ...pedidoOk() }),
+  }
+}
+
+test('cada orden se imprime una vez en la impresora de su caja y una impresora no detiene a la otra', async () => {
+  const { pedidos, toCaja, toPedidos } = printSetup()
+  settingsService.save({ printer_name: 'General' })
+  assert.equal(registers.printerFor(pedidos.id), 'General')
+  registers.update(1, { printer_name: 'EPSON Caja' })
+  registers.update(pedidos.id, { printer_name: 'POS Pedidos' })
+
+  const a = toCaja(), b = toPedidos(), c = toCaja()
+  const printed = []
+  let cajaOk = false
+  const queue = printQueue.createPrintQueue({
+    retryMs: 999999,
+    print: async (id) => {
+      const printer = registers.printerFor(sales.getById(id).register_id)
+      if (printer === 'EPSON Caja' && !cajaOk) throw new Error('Sin papel')
+      printed.push([id, printer])
+      return { ok: true }
+    },
+  })
+  await Promise.all([queue.run(), queue.run()]) // dos avisos juntos no duplican
+  assert.deepEqual(printed, [[b.id, 'POS Pedidos']])
+  assert.equal(jobOf(a.id).status, 'pendiente')
+  assert.equal(jobOf(a.id).error, 'Sin papel')
+
+  cajaOk = true
+  await queue.run()
+  await queue.run()
+  queue.stop()
+  assert.deepEqual(printed, [[b.id, 'POS Pedidos'], [a.id, 'EPSON Caja'], [c.id, 'EPSON Caja']])
+  assert.equal(jobOf(a.id).status, 'impreso')
+})
+
+test('si no se puede imprimir se avisa en la caja; lo cobrado o cancelado ya no se imprime', async () => {
+  const { toCaja } = printSetup()
+  const failing = toCaja()
+  const cancelled = toCaja()
+  sales.cancel(cancelled.id, 'Se fue el cliente', 1)
+  let calls = 0
+  const queue = printQueue.createPrintQueue({ retryMs: 999999, print: async () => { calls++; return { ok: false } } })
+  for (let i = 0; i < printQueue.MAX_ATTEMPTS + 2; i++) await queue.run()
+  queue.stop()
+  assert.equal(calls, printQueue.MAX_ATTEMPTS)
+  assert.equal(jobOf(cancelled.id).status, 'omitido')
+  const shown = sales.getQueue(1).find(o => o.id === failing.id)
+  assert.equal(shown.print_status, 'error')
+  assert.match(shown.print_error, /no imprimió/)
+
+  const job = printQueue.startManual(failing.id)
+  assert.throws(() => printQueue.startManual(failing.id), /ya se está imprimiendo/)
+  printQueue.recover() // se cerró el programa a media impresión: avisa, no reimprime sola
+  assert.match(jobOf(failing.id).error, /Revisa si salió/)
+  await queue.run()
+  assert.equal(calls, printQueue.MAX_ATTEMPTS)
+  printQueue.finish(job)
+  assert.equal(sales.getQueue(1)[0].print_status, 'impreso')
+})
+
+test('una orden que no se guarda no deja nada por imprimir; el ticket de la orden sí lleva precios', () => {
+  const { toCaja, toPedidos } = printSetup()
+  assert.throws(() => toCaja({ items: [] }))
+  assert.equal(getDB().prepare('SELECT COUNT(*) AS n FROM print_jobs').get().n, 0)
+
+  const html = comandaHtml(toCaja({ reference: 'Gorra <roja>' }), {}, { prices: true })
+  assert.match(html, /ORDEN DE VENTA/)
+  assert.match(html, /\$200\.00 = \$300\.00/)
+  assert.match(html, /TOTAL \$300\.00/)
+  assert.match(html, /Gorra &lt;roja&gt;/)
+  assert.match(html, /POR COBRAR/)
+  assert.doesNotMatch(comandaHtml(toPedidos(), {}), /\$\d/)
 })
 
 // ─── Sucursales ─────────────────────────────────────────────────────

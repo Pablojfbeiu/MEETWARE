@@ -1,3 +1,4 @@
+import Kbd from './Kbd'
 import { useEffect, useState } from 'react'
 import usePosStore from '../stores/posStore'
 import useAppStore from '../stores/appStore'
@@ -115,6 +116,7 @@ export default function SaleDetail({ saleId, onClose, onChanged, navigate }) {
       subtitle={`Creada ${fmtDateTime(sale.created_at)}${sale.completed_at ? ` · cobrada ${fmtDateTime(sale.completed_at)}` : ''}`}
       onClose={onClose}
       width="max-w-lg"
+      keys={{ F4: sale.status === 'pending' && session ? openPay : null, F9: () => setView('ticket') }}
       footer={
         <div className="flex gap-2 flex-wrap">
           {sale.status !== 'cancelled' && (
@@ -129,7 +131,7 @@ export default function SaleDetail({ saleId, onClose, onChanged, navigate }) {
             </button>
           )}
           <button onClick={() => setView('ticket')} className={`${BTN_SECONDARY} px-3 py-2 text-sm flex items-center gap-1.5`}>
-            <PrinterIcon className="w-4 h-4" /> Ticket
+            <PrinterIcon className="w-4 h-4" /> Ticket<Kbd>F9</Kbd>
           </button>
           {sale.status === 'pending' && (
             <>
@@ -138,7 +140,7 @@ export default function SaleDetail({ saleId, onClose, onChanged, navigate }) {
               </button>
               <button onClick={openPay} disabled={!session} title={session ? '' : 'Abre una caja para cobrar'}
                 className={`${BTN_PRIMARY} px-4 py-2 text-sm`}>
-                Cobrar {fmt(sale.total_cents)}
+                Cobrar {fmt(sale.total_cents)}<Kbd>F4</Kbd>
               </button>
             </>
           )}

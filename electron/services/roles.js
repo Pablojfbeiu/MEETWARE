@@ -1,6 +1,7 @@
 // Puestos y qué puede abrir cada uno. Sin base de datos: lo usan los demás servicios.
 const ROLES = {
   admin: 'Dueño',
+  encargado: 'Encargado',
   cajero: 'Cajera de caja',
   secretaria: 'Secretaria de pedidos',
   carnicero: 'Carnicero de caja',

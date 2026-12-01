@@ -31,11 +31,11 @@ async function printComanda(saleId, { allowDialog = false } = {}) {
   const sales = require('./services/sales')
   const { comandaHtml } = require('./services/comanda')
   const { localDateTime } = require('./services/helpers')
-  const deviceName = String(settings.comanda_printer || settings.printer_name || '').trim()
-  if (!deviceName && !allowDialog) {
-    throw new Error('No hay impresora para comandas. Elígela en la caja: Configuración → Impresora.')
-  }
   const sale = sales.getById(saleId)
+  const deviceName = String(settings.comanda_printer || '').trim() || require('./services/registers').printerFor(sale.register_id)
+  if (!deviceName && !allowDialog) {
+    throw new Error('No hay impresora para comandas. El dueño la elige en Configuración → Cajas.')
+  }
   const now = localDateTime()
   const html = comandaHtml(sale, settings, {
     today: now.slice(0, 10), tomorrow: localDateTime('+1 day').slice(0, 10), printedAt: now,
@@ -44,6 +44,36 @@ async function printComanda(saleId, { allowDialog = false } = {}) {
   if (result.ok) sales.markComandaPrinted(saleId)
   return result
 }
+
+// ─── Órdenes de las tablas: se imprimen solas en la impresora de su caja ───
+async function printOrder(saleId, { allowDialog = false } = {}) {
+  const sale = require('./services/sales').getById(saleId)
+  const deviceName = require('./services/registers').printerFor(sale.register_id)
+  if (!deviceName && !allowDialog) {
+    throw new Error(`${sale.register_name} no tiene impresora. El dueño la elige en Configuración → Cajas.`)
+  }
+  const { localDateTime } = require('./services/helpers')
+  const now = localDateTime()
+  const html = require('./services/comanda').comandaHtml(sale, require('./services/settingsService').get(), {
+    today: now.slice(0, 10), tomorrow: localDateTime('+1 day').slice(0, 10), printedAt: now, prices: true,
+  })
+  return require('./services/printer').printHtml(html, { deviceName })
+}
+
+async function reprintOrder(saleId) {
+  const queue = require('./services/printQueue')
+  const job = queue.startManual(saleId)
+  try {
+    const r = await printOrder(saleId, { allowDialog: true })
+    queue.finish(job, r.ok ? null : 'No se imprimió')
+    return r
+  } catch (err) {
+    queue.finish(job, err.message)
+    throw err
+  }
+}
+
+let printQueue = null
 
 // ─── Servidor de tablas (red local) ──────────────────────────────────
 const tabla = { server: null, port: null, error: null }
@@ -58,7 +88,9 @@ async function startTablaServer() {
     ? Number(process.env.MEETWARE_TABLAS_PORT)
     : Number(settings.tablas_port) || 4500
   const { createTablaServer } = require('./server/tablaServer')
-  const srv = createTablaServer({ staticDir: path.join(__dirname, '../dist'), printComanda: (id) => printComanda(id) })
+  const srv = createTablaServer({ staticDir: path.join(__dirname, '../dist'), printComanda: (id) => printComanda(id),
+    onOrder: () => printQueue?.run().catch(() => {}),
+  })
   try {
     tabla.port = await srv.listen(port)
     tabla.server = srv
@@ -130,7 +162,7 @@ function registerIPC() {
 
   // Products / Catalog
   handle('products:getAll',    (e, opts)     => me(e).role === 'admin' ? products.getAll(opts)
-    : products.getAll(opts).map(({ cost_cents, ...p }) => p))
+    : products.getAll(opts).map(({ cost_cents, stock, ...p }) => (me(e).role === 'encargado' ? p : { ...p, stock })))
   handle('products:create',    admin((_, data)    => products.create(data)))
   handle('products:update',    admin((_, id, data)=> products.update(id, data)))
   handle('products:delete',    admin((_, id)      => products.remove(id)))
@@ -142,19 +174,21 @@ function registerIPC() {
     return { ...data, user_id: user.id }
   }
   const mySale = (e, id) => { access.requireSale(me(e), id); return id }
-  handle('sale:register',      (e, data)          => sales.register(inMySession(e, data)))
-  handle('sale:createOrder',   (e, data)          => sales.createOrder(inMySession(e, data)))
-  handle('sale:updateOrder',   (e, id, data)      => sales.updateOrder(mySale(e, id), data))
-  handle('sale:complete',      (e, id, data)      => sales.complete(mySale(e, id), inMySession(e, data)))
-  handle('sale:getAll',        (_, filters)       => sales.getAll(filters))
-  handle('sale:getById',       (_, id)            => sales.getById(id))
-  handle('sale:cancel',        (e, id, reason)     => sales.cancel(mySale(e, id), reason, me(e).id))
-  handle('sale:countPending',  ()                 => sales.countPending())
+  handle('sale:register',      (e, data)          => access.saleFor(me(e), sales.register(inMySession(e, data))))
+  handle('sale:createOrder',   (e, data)          => access.saleFor(me(e), sales.createOrder(inMySession(e, data))))
+  handle('sale:updateOrder',   (e, id, data)      => access.saleFor(me(e), sales.updateOrder(mySale(e, id), data)))
+  handle('sale:complete',      (e, id, data)      => access.saleFor(me(e), sales.complete(mySale(e, id), inMySession(e, data))))
+  handle('sale:getAll',        (e, filters)       => sales.getAll(filters, access.salesViewer(me(e))))
+  handle('sale:getById',       (e, id)            => access.saleFor(me(e), sales.getById(mySale(e, id))))
+  handle('sale:cancel',        (e, id, reason)     => access.saleFor(me(e), sales.cancel(mySale(e, id), reason, me(e).id)))
+  handle('sale:countPending',  (e)                => sales.countPending(access.salesViewer(me(e))))
 
   // Customers / Crédito
   handle('customers:getAll',    ()           => customers.getAll())
-  handle('customers:create',    (_, data)    => customers.create(data))
-  handle('customers:update',    (_, id, data)=> customers.update(id, data))
+  handle('customers:create',    (e, data)    => customers.create({
+    ...access.customerData(me(e), data), ...(me(e).role === 'admin' ? {} : { credit_allowed: false }),
+  }))
+  handle('customers:update',    (e, id, data)=> customers.update(id, access.customerData(me(e), data)))
   handle('customers:delete',    (_, id)      => customers.remove(id))
   handle('customers:addPayment',(e, data)    => {
     const user = me(e)
@@ -164,8 +198,18 @@ function registerIPC() {
   handle('customers:statement', (_, id)      => customers.getStatement(id))
 
   // Purchases / Inventory
-  handle('purchase:register',  (e, data)    => purchases.register({ ...data, created_by: me(e).id }))
-  handle('purchase:getAll',    (_, filters) => purchases.getAll(filters))
+  // El encargado captura cantidades, nunca costos, y tampoco los ve.
+  const hideCosts = ({ total_cost_cents, items, ...p }) => ({ ...p, items: items.map(({ cost_cents, ...i }) => i) })
+  handle('purchase:register',  (e, data)    => {
+    const user = me(e)
+    if (user.role === 'admin') return purchases.register({ ...data, created_by: user.id })
+    const items = (data?.items || []).map(({ product_id, quantity }) => ({ product_id, quantity }))
+    return hideCosts(purchases.register({ ...data, items, created_by: user.id }))
+  })
+  handle('purchase:getAll',    (e, filters) => {
+    const list = purchases.getAll(filters)
+    return me(e).role === 'admin' ? list : list.map(hideCosts)
+  })
 
   // Los costos son solo del dueño.
   handle('inventory:getStock',     (e)          => me(e).role === 'admin' ? inventory.getStock()
@@ -286,7 +330,7 @@ function registerIPC() {
   handle('stations:getAll', (_, opts)     => stations.getAll(opts))
   handle('stations:create', admin((_, data)     => stations.create(data)))
   handle('stations:update', admin((_, id, data) => stations.update(id, data)))
-  handle('sale:getQueue',   (_, registerId) => sales.getQueue(registerId))
+  handle('sale:getQueue',   (e, registerId) => { access.requireRegister(me(e), registerId); return sales.getQueue(registerId) })
   handle('tablas:info',     () => tablaInfo())
   handle('tablas:openWindow', () => openTablaWindow())
 
@@ -304,8 +348,9 @@ function registerIPC() {
   handle('app:now', () => require('./services/helpers').localDateTime())
 
   // Impresión de tickets
-  handle('print:html',      (_, html)  => printer.printHtml(html, { deviceName: settings.get().printer_name }))
-  handle('print:comanda',   (_, id)    => printComanda(id, { allowDialog: true }))
+  handle('print:html',      (_, html, registerId) => printer.printHtml(html, { deviceName: registers.printerFor(registerId) }))
+  handle('print:order',     (e, id)    => reprintOrder(mySale(e, id)))
+  handle('print:comanda',   (e, id)    => printComanda(mySale(e, id), { allowDialog: true }))
   handle('print:printers',  ()         => printer.getPrinters(mainWindow))
 }
 
@@ -335,6 +380,10 @@ function createWindow() {
 app.whenReady().then(() => {
   setupDB()
   registerIPC()
+  const queue = require('./services/printQueue')
+  queue.recover()
+  printQueue = queue.createPrintQueue({ print: (id) => printOrder(id) })
+  printQueue.run().catch(() => {})
   restartTablaServer()
   require('./services/branchSync').startSchedule() // cada 5 min, si esta caja envía a la matriz
   createWindow()

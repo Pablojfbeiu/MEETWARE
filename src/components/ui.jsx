@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useShortcuts } from '../utils/shortcuts'
 import { XIcon } from './icons'
 import { PAY_LABELS, PAY_COLORS, STATUS_LABELS } from '../utils/format'
 
@@ -11,13 +11,9 @@ export const BTN_PRIMARY =
 export const BTN_SECONDARY =
   'bg-[#252525] hover:bg-[#333] disabled:opacity-40 disabled:cursor-not-allowed text-[#CCC] hover:text-white font-medium rounded transition-colors'
 
-export function Modal({ title, subtitle, onClose, children, footer, width = 'max-w-md' }) {
-  useEffect(() => {
-    if (!onClose) return
-    const onKey = (e) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+// keys: atajos propios del cuadro (ver utils/shortcuts.js). Esc siempre lo cierra.
+export function Modal({ title, subtitle, onClose, children, footer, keys, width = 'max-w-md' }) {
+  useShortcuts({ ...keys, Escape: onClose || null }, { modal: true })
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
@@ -59,7 +55,7 @@ export function MoneyInput({ value, onChange, autoFocus, placeholder = '0.00', o
         autoFocus={autoFocus}
         value={value}
         onChange={e => onChange(e.target.value)}
-        onKeyDown={e => e.key === 'Enter' && onEnter?.()}
+        onKeyDown={e => { if (e.key === 'Enter' && onEnter) { e.preventDefault(); onEnter() } }}
         placeholder={placeholder}
         className={`${INPUT} pl-6 font-mono ${className}`}
         {...rest}

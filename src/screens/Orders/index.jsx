@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import useAppStore from '../../stores/appStore'
 import SaleDetail from '../../components/SaleDetail'
+import Kbd from '../../components/Kbd'
+import { useShortcuts } from '../../utils/shortcuts'
 import { Spinner, Empty, StatusBadge, PayBadge, Tabs, INPUT, BTN_PRIMARY } from '../../components/ui'
 import { ClipboardIcon, PlusIcon, SearchIcon } from '../../components/icons'
 import { fmt, fmtDate, fmtTime, today } from '../../utils/format'
@@ -42,6 +44,8 @@ export default function Orders({ navigate }) {
   const live = (orders || []).filter(o => o.status !== 'cancelled')
   const sum = live.reduce((s, o) => s + o.total_cents, 0)
 
+  useShortcuts({ F2: () => navigate('pos') })
+
   return (
     <div className="h-full flex flex-col bg-[#1A1A1A]">
       <div className="px-6 py-4 border-b border-[#2A2A2A] shrink-0">
@@ -54,7 +58,7 @@ export default function Orders({ navigate }) {
             </p>
           </div>
           <button onClick={() => navigate('pos')} className={`${BTN_PRIMARY} flex items-center gap-2 text-sm px-4 py-2`}>
-            <PlusIcon className="w-4 h-4" /> Nueva orden
+            <PlusIcon className="w-4 h-4" /> Nueva orden<Kbd>F2</Kbd>
           </button>
         </div>
 

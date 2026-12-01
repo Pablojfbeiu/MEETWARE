@@ -66,6 +66,7 @@ meetware/
 │       ├── inventory.js — kardex (applyMovement), existencias, alertas, ajustes, mermas
 │       ├── sales.js     — órdenes pendientes, cobro, cancelación con motivo
 │       ├── roles.js / access.js — puestos, qué abre cada uno y permisos de cada llamada IPC
+│       ├── printQueue.js — fila de impresión de las órdenes de las tablas, por caja
 │       ├── purchases.js — entradas capturadas a mano y costo promedio
 │       ├── cashSession.js / registers.js — cajas, apertura con PIN, cierre por forma de pago
 │       ├── priceLists.js — listas de precios, precio por lista, claves (principal + alternas)
@@ -106,7 +107,7 @@ meetware/
 | **Cierre** | Proceso de fin de día: el dueño cuadra el efectivo físico contra las ventas registradas y confirma el cierre del día. |
 | **Báscula** | Dispositivo conectado por serial que envía el peso. Si está conectada, el peso se auto-completa en caja. |
 | **PIN** | Con él entra cada persona: 4 a 6 números, 6 a 8 el dueño (los anteriores sirven hasta cambiarse). Hash bcrypt. |
-| **Puesto** | `users.role`: `admin` (Dueño), `cajero` (caja), `secretaria` (pedidos: toma, cobra y hace su corte), `carnicero` (tabla → caja), `carnicero_pedidos` (tabla → pedidos y preparación). Reglas en `services/roles.js`. |
+| **Puesto** | `users.role`: `admin` (Dueño), `encargado` (registra entradas sin ver costos ni existencias), `cajero` (caja), `secretaria` (pedidos: toma, cobra y hace su corte), `carnicero` (tabla → caja), `carnicero_pedidos` (tabla → pedidos y preparación). Reglas en `services/roles.js`. |
 
 ---
 
@@ -126,12 +127,17 @@ meetware/
 **Hecho (nov 2026, sin versión todavía):**
 - Entradas a mano. Se quitó el desglose por canal y el rendimiento aprendido (el dueño lo quiere estudiar antes de retomarlo).
 - Puestos y acceso (migración 008): persona → PIN → qué abrir; si solo hay una opción, se abre sola. Permisos en el proceso principal (`access.js`): lo que no está en la lista del puesto es solo del dueño. Solo quien abrió la caja (o el dueño) la usa, la cierra o cancela sus ventas.
+- Impresión automática (migración 009): toda orden o pedido de una tabla guarda su `print_jobs` en la misma transacción y sale en la impresora de su caja (`registers.printer_name`; vacía = la general). Cinco intentos, uno cada 10 s. Si falla, la caja muestra "Imprimir de nuevo". Si el programa se cierra a media impresión, avisa y no la repite sola. Lo ya cobrado o cancelado se omite. Los tickets de venta y las comandas usan la misma impresora (las comandas, `comanda_printer` si está configurada).
+- Crédito: solo lo autoriza el dueño (`customers.credit_allowed`; límite 0 = sin límite). Cajera y secretaria no ven costos y solo ven sus ventas y las órdenes de su tipo de caja (`access.salesViewer`, `saleFor`).
+- Teclado: `utils/shortcuts.js` (un solo escucha) y `components/Kbd.jsx` (la tecla en el botón; no sale en pantallas táctiles). F2 buscar o nuevo, F4 acción principal (cobrar, mandar, guardar), F6 siguiente orden, F7 cierre, F8 guardar orden (en tablas, datos del cliente), F9 órdenes o imprimir, Ctrl+1–9 menú. En el cobro: F5–F8 forma de pago, F9 exacto, Enter cobrar. Cerrar la caja se confirma con clic.
+- Tablas: el buscador queda listo al abrir, tras cada corte y tras cada orden. Clave → Enter → peso → Enter → F4. Sin la caja destino abierta no se mandan órdenes ni pedidos (`createStationOrder` lo rechaza; `/api/tabla/me` manda `register_open`) y la orden a medias se conserva.
+- Entradas: `ProductPicker` busca por nombre o clave. `utils/search.js` se usa también en caja y tablas (sin acentos, clave exacta primero; con Enter no elige si hay duda).
 
 **Siguiente (pedido por el dueño, 30 nov 2026; nada de esto está hecho):** 3 sucursales en lugares distintos, cada una con internet y su POS; la matriz también vende.
-1. Varias computadoras por sucursal (caja, pedidos y tablas separadas): una principal guarda los datos y las demás se conectan por cable o wifi, buscándola en la red o escribiendo su dirección. Probar en Windows 7.
+1. Varias computadoras por sucursal (caja, pedidos y tablas separadas): una principal guarda los datos y las demás se conectan por cable o wifi, buscándola en la red o escribiendo su dirección. Probar en Windows 7. La impresora está conectada a la computadora de caja y a la de pedidos: cada una debe tomar de `print_jobs` solo las órdenes de su caja e imprimirlas ahí (hoy las imprime la computadora que tiene la base).
 2. Primer arranque en la principal de la matriz: registrar sucursales, matriz y empleados. Las sucursales se conectan con un código corto, no con claves largas, y reciben empleados, productos y precios (iguales en todas, solo se cambian en la matriz).
-3. Envíos de la matriz con fecha, hora, kilos o piezas y quién los mandó. Entran solos y una sola vez. Botón "Llegó diferente": avisa al dueño, no cambia el inventario.
-4. Conteo completo el día que se revisa cada sucursal (los rápidos son opcionales), sin ver lo esperado. Diferencia en kilos y pesos por sucursal y fecha. El objetivo es detectar robos dentro de la sucursal. Hoy cajera y secretaria ven existencias al vender: ocultarlas al hacer esto (la API de tablas también las manda).
+3. Envíos de la matriz (los registra el encargado o el dueño) con fecha, hora, kilos o piezas y quién los mandó. Entran solos y una sola vez. Botón "Llegó diferente": avisa al dueño, no cambia el inventario.
+4. Merma: el carnicero avisa y la aprueba el dueño o el encargado (hoy solo la registra el dueño). Conteos: cuenta el encargado u otra persona de confianza y el dueño aprueba los ajustes. Conteo completo el día que se revisa cada sucursal (los rápidos son opcionales), sin ver lo esperado. Diferencia en kilos y pesos por sucursal y fecha. El objetivo es detectar robos dentro de la sucursal. Hoy cajera y secretaria ven existencias al vender: ocultarlas al hacer esto (la API de tablas también las manda).
 5. El dueño usa otra computadora y el celular (solo consulta) por internet, sin depender de que la matriz esté prendida. Ve cortes de caja, inventario, envíos y faltantes.
 
 **Pendiente:** importar clientes/saldos y existencias desde la base principal de Microsip (la `_EXP` solo trae catálogo), báscula serial (`serialport` no instalado; `scale:weight` ya se escucha en caja), respaldo automático al cerrar caja.
@@ -142,6 +148,10 @@ meetware/
 - **Inventario:** nunca escribir `products.stock` directo; siempre `inventory.applyMovement()` dentro de la transacción del servicio.
 - **Tests:** `better-sqlite3` está compilado para Electron; `npm test` corre con `ELECTRON_RUN_AS_NODE=1`. `node:test` de Node 16 no tiene `beforeEach`.
 - **Permisos:** un canal IPC nuevo queda solo para el dueño hasta agregarlo en `access.js`. En `main.js`, toma a la persona de `me(event)`, nunca del `user_id` que mande la pantalla. `cash.open` solo omite el PIN con su segundo parámetro (`{ authenticated: true }`), que la pantalla no puede mandar.
+- **Atajos:** no agregues `keydown` sueltos; usa `useShortcuts` (o `keys` en `Modal`). Con un cuadro abierto solo responde ese cuadro. Si un Enter abre otro cuadro, usa `e.preventDefault()` para que el mismo Enter no lo confirme. Para capturar cantidades usa `useNumberPad`: el primer número reemplaza el valor anterior. Evita F10 (menú de Windows), F11 y F12.
+- **`dist/` y la app abierta:** la app abierta sirve la tabla desde `dist/`. Si recompilas, reiníciala: una tabla nueva con el servidor anterior puede fallar.
+- **Datos del dueño:** los servicios regresan costos. Toda respuesta nueva para empleados debe quitarlos en `main.js` (`access.saleFor`, `hideCosts`), y lo que escriban se limita con una lista de campos (`access.customerData`).
+- **Impresión en pruebas:** `MEETWARE_PRINT_DIR` guarda los tickets como HTML en vez de imprimirlos. Windows puede aceptar un trabajo con la impresora apagada o sin papel: en ese caso queda como impreso.
 - **Tabla en la app:** va en un `iframe` (sin preload), recibe su token en `#t=` y avisa con `postMessage('meetware:salir')`. Requiere `frame-src http://localhost:*` en el CSP de `index.html`.
 - **Tailwind:** `INPUT` trae `w-full`; para otro ancho usa `!w-*`.
 - **Sucursales:** los ajustes `sync_*` (URL, claves, estado del envío) solo los escribe `branchSync` con `settingsService.savePrivate`. `settings:get` regresa `publicGet()` (sin claves, con `sync_sends`/`sync_views`) y `settings:save` ignora `sync_*`. Electron 22 no trae `fetch`: usa `https` de Node. `relay/src/core.js` es ESM y no usa `Request`/`Response` para que `npm test` lo pruebe. Si cambia la forma de la foto, sube `SNAPSHOT_VERSION` en los dos lados y redespliega el relevo antes de repartir la app. Las horas de la foto son de la sucursal; la edad ("hace 3 min") se mide con el reloj del relevo (`server_now`).

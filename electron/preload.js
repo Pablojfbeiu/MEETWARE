@@ -125,7 +125,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getNow:         ()           => invoke('app:now'),
 
   // Impresión
-  printHtml:      (html)       => invoke('print:html', html),
+  printHtml:      (html, registerId) => invoke('print:html', html, registerId),
+  printOrder:     (saleId)     => invoke('print:order', saleId),
   printComanda:   (saleId)     => invoke('print:comanda', saleId),
   getPrinters:    ()           => invoke('print:printers'),
 })

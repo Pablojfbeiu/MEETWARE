@@ -17,6 +17,8 @@ const SHOTS = process.env.E2E_SHOTS || path.join(os.tmpdir(), 'meetware-e2e')
 const DB = path.join(os.tmpdir(), `meetware-e2e-${Date.now()}.db`)
 fs.mkdirSync(SHOTS, { recursive: true })
 
+const PRINTS = fs.mkdtempSync(path.join(os.tmpdir(), 'meetware-prints-'))
+
 let step = 0
 async function shot(page, name) {
   const file = path.join(SHOTS, `${String(++step).padStart(2, '0')}-${name}.png`)
@@ -34,7 +36,7 @@ async function main() {
     executablePath: process.env.ELECTRON_PATH || require(path.join(APP_DIR, 'node_modules', 'electron')),
     args: [APP_DIR],
     env: {
-      ...process.env, MEETWARE_DB_PATH: DB, MEETWARE_LOAD_DIST: '1', MEETWARE_TABLAS_PORT: '0',
+      ...process.env, MEETWARE_DB_PATH: DB, MEETWARE_LOAD_DIST: '1', MEETWARE_TABLAS_PORT: '0', MEETWARE_PRINT_DIR: PRINTS,
       ...(process.env.E2E_MICROSIP_FDB ? { MEETWARE_E2E_IMPORT_FILE: process.env.E2E_MICROSIP_FDB } : {}),
     },
   })
@@ -61,6 +63,8 @@ async function main() {
     const diezmillo = await mk('Diezmillo', 180)
     const molida = await mk('Molida especial', 145)
     const costilla = await mk('Costilla', 120)
+    await api.updateProduct(costilla.id, { code: '105' })
+    await api.updateProduct(molida.id, { code: '104' })
     await mk('Arrachera', 220)
     await mk('Chorizo', 35, 'pieza', 'Cerdo')
     await api.createCustomer({ name: 'Taquería El Güero', credit_limit_cents: 500000 })
@@ -164,8 +168,12 @@ async function main() {
 
   await page.click('button:has-text("Entradas")')
   await page.click('button:has-text("Nueva entrada")')
-  await page.selectOption('select[aria-label="Producto"]', { label: 'Arrachera' })
-  await page.fill('input[aria-label="Cuánto llegó"]', '12.5')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Producto')
+  await page.keyboard.type('arra') // por nombre, con el buscador ya listo
+  await shot(page, 'entrada-buscador')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Cuánto llegó')
+  await page.keyboard.type('12.5')
   await page.fill('input[aria-label="Costo por kilo o pieza"]', '150')
   check(await page.isVisible('text=$1,875.00'), 'entrada a mano: 12.5 kg × $150 = $1,875.00')
   await shot(page, 'entrada-a-mano')
@@ -268,7 +276,9 @@ async function main() {
     await api.unlockAdmin('1234')
     await api.createUser({ name: 'Juan', role: 'carnicero', pin: '5555' })
     await api.createUser({ name: 'Rosa', role: 'cajero', pin: '1111' })
+    await api.createUser({ name: 'Beto', role: 'encargado', pin: '4444' })
     await api.createStation({ name: 'Tabla 1', register_id: 1 })
+    await api.updateRegister(1, { printer_name: 'EPSON Caja 1' })
   })
   const [tablaPage] = await Promise.all([
     app.waitForEvent('window'),
@@ -281,30 +291,67 @@ async function main() {
   for (const d of '5555') await tablaPage.click(`button:text-is("${d}")`)
   await tablaPage.click('button:has-text("Entrar")')
   await tablaPage.waitForSelector('text=Orden para Caja 1')
-  await tablaPage.click('button:has-text("Molida especial")')
-  await tablaPage.click('button:text-is("1")')
-  await tablaPage.click('button:has-text("Agregar")')
-  await shot(tablaPage, 'tabla-orden')
-  await tablaPage.click('button:has-text("Mandar a Caja 1")')
-  await tablaPage.waitForSelector('text=Orden enviada a Caja 1')
-  await shot(tablaPage, 'tabla-enviada')
-  const fromTabla = await page.evaluate(async () => (await window.electronAPI.getOrderQueue(1))[0])
-  check(fromTabla && fromTabla.prepared_by_name === 'Juan' && fromTabla.total_cents === 14500, 'orden de la tabla llega a la cola de Caja 1')
+  await tablaPage.waitForSelector('text=Caja 1 está cerrada')
+  const searching = (target) => target.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Buscar corte o clave')
+  await searching(tablaPage)
+  check(true, 'al abrir la tabla el buscador queda listo')
+  const kb = tablaPage.keyboard
+  await kb.type('104')
+  await kb.press('Enter')
+  await tablaPage.waitForSelector('button:has-text("Cancelar")')
+  for (const k of ['Numpad2', 'Enter']) await kb.press(k)
+  await searching(tablaPage)
+  check(await tablaPage.isVisible('text=2.000 kg ×'), 'clave + Enter + peso con el teclado numérico + Enter')
+  await kb.type('104')
+  await kb.press('Enter')
+  await tablaPage.waitForSelector('text=Quitar de la orden')
+  check(await tablaPage.isVisible('text=2.000 kg ×'), 'el Enter del buscador no confirma el peso anterior')
+  for (const k of ['Numpad1', 'NumpadDecimal', 'Numpad0', 'Enter']) await kb.press(k)
+  await searching(tablaPage)
+  check(await tablaPage.isVisible('text=1.000 kg ×'), 'al corregir, el primer número reemplaza el peso anterior (2 → 1.0)')
+  await kb.press('F4')
+  await shot(tablaPage, 'tabla-caja-cerrada')
+  check(await tablaPage.isDisabled('button:has-text("Mandar a Caja 1")') &&
+    (await page.evaluate(() => window.electronAPI.getOrderQueue(1))).length === 0, 'con la caja cerrada no se manda la orden, ni con F4')
 
-  // ─── Rosa (cajera) entra, elige su caja y no ve lo del dueño ───
+  // ─── Rosa (cajera) abre su caja: la tabla se entera sola y conserva la orden ───
   console.log('Puestos')
   await page.click('button:text-is("Salir")')
   await enter('Rosa', '1111', 'Caja 1')
   await page.waitForSelector('text=Apertura de caja')
-  await page.click('button:has-text("Abrir caja")')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('text=Nueva venta')
+  await tablaPage.waitForSelector('text=Caja 1 está cerrada', { state: 'detached' })
+  await shot(tablaPage, 'tabla-orden')
+  await kb.press('F4')
+  await tablaPage.waitForSelector('text=Orden enviada a Caja 1')
+  await shot(tablaPage, 'tabla-enviada')
+  await kb.press('Enter')
+  await searching(tablaPage)
+  check(true, 'F4 manda la orden y Enter deja el buscador listo para el siguiente cliente')
+  const fromTabla = await page.evaluate(async () => (await window.electronAPI.getOrderQueue(1))[0])
+  check(fromTabla && fromTabla.prepared_by_name === 'Juan' && fromTabla.total_cents === 14500, 'orden de la tabla llega a la cola de Caja 1')
+
+  const tickets = () => fs.readdirSync(PRINTS).filter(f => f.endsWith('EPSON Caja 1.html'))
+  for (let i = 0; i < 20 && tickets().length === 0; i++) await page.waitForTimeout(250)
+  const ticket = tickets().length === 1 ? fs.readFileSync(path.join(PRINTS, tickets()[0]), 'utf8') : ''
+  check(/ORDEN DE VENTA/.test(ticket) && /TOTAL \$145\.00/.test(ticket), 'la orden de la tabla se imprimió sola, una vez, en la impresora de Caja 1')
   await page.waitForSelector('text=Por cobrar (1)')
   await shot(page, 'caja-por-cobrar')
-  await page.click(`button:has-text("${fromTabla.folio.slice(-3)}")`)
-  await page.click('button:has-text("Cobrar $145.00")')
-  await page.click('button:has-text("Tarjeta")')
-  await page.click('button:has-text("Cobrar $145.00") >> nth=-1')
+  await page.keyboard.press('F6') // siguiente orden
+  await page.waitForSelector('button:has-text("Cobrar $145.00")')
+  await page.keyboard.press('F4')
+  await page.waitForSelector('text=Forma de pago')
+  await page.keyboard.press('Control+2')
+  await page.keyboard.press('F8') // con el cobro abierto es Crédito, no "Guardar como orden"
+  await shot(page, 'cobro-atajos')
+  check(await page.isVisible('text=Forma de pago') && !(await page.isVisible('text=Queda pendiente de cobro')), 'con el cobro abierto, los atajos de atrás no responden')
+  await page.keyboard.press('F6')
+  await page.keyboard.press('Enter')
   await page.waitForSelector('text=Venta registrada')
   await page.keyboard.press('Enter')
+  await searching(page)
+  check(true, 'orden cobrada solo con el teclado: F6, F4, F6, Enter')
   const paid = await page.evaluate(id => window.electronAPI.getSale(id), fromTabla.id)
   check(paid.status === 'completed' && paid.prepared_by_name === 'Juan', 'la cajera cobró la orden despachada por Juan')
 
@@ -323,6 +370,12 @@ async function main() {
     }
     const stock = await api.getStock()
     if (stock.some(p => 'cost_cents' in p)) open.push('costos')
+    const [sale] = await api.getSales({ status: 'completed' })
+    if (/unit_cost_cents/.test(JSON.stringify(await api.getSale(sale.id)))) open.push('costos en la venta')
+    const friend = await api.createCustomer({ name: 'Amiga', credit_limit_cents: 999999, credit_allowed: true })
+    const changed = await api.updateCustomer(friend.id, { credit_allowed: true, credit_limit_cents: 5 })
+    if (changed.credit_allowed || changed.credit_limit_cents) open.push('crédito')
+    try { await api.deleteCustomer(friend.id); open.push('borrar cliente') } catch {}
     return open
   })
   check(denied.length === 0, `el sistema rechaza lo que no es de la cajera${denied.length ? ': ' + denied.join(', ') : ''}`)
@@ -346,6 +399,25 @@ async function main() {
   await frame.locator('button:text-is("Salir")').click()
   await page.waitForSelector('text=¿Quién eres?')
   check(true, 'al recargar sigue en su tabla y al salir regresa a la entrada')
+
+  // ─── Beto (encargado) registra lo que llega sin ver costos ───
+  await enter('Beto', '4444')
+  await page.waitForSelector('h1:has-text("Entradas de mercancía")')
+  await page.click('button:has-text("Nueva entrada")')
+  await page.keyboard.type('105') // por código
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('5')
+  check(await page.inputValue('input[aria-label="Producto"]') === '105 · Costilla', 'la entrada encuentra el producto por su código')
+  await shot(page, 'encargado')
+  check(!/costo/i.test(await page.innerText('#root')), 'el encargado no ve costos en pantalla')
+  await page.click('button:has-text("Registrar entrada")')
+  await page.waitForSelector('text=Nueva entrada de mercancía', { state: 'detached' })
+  const manager = await page.evaluate(async () => {
+    const [last] = await window.electronAPI.getPurchases({})
+    const products = await window.electronAPI.getProducts()
+    return { by: last.created_by_name, leaks: /cost_cents/.test(JSON.stringify([last, products])) || products.some(p => 'stock' in p) }
+  })
+  check(manager.by === 'Beto' && !manager.leaks, 'la entrada queda a nombre del encargado y no recibe costos ni existencias')
 
   check(errors.length === 0, `sin errores en consola${errors.length ? ': ' + errors.join(' | ') : ''}`)
   await app.close()

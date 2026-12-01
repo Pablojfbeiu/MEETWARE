@@ -508,11 +508,15 @@ function PrinterSettings({ settings, setSetting }) {
 
 function RegistersSettings() {
   const [registers, setRegisters] = useState([])
+  const [printers, setPrinters]   = useState([])
   const [kind, setKind]           = useState('mostrador')
   const [name, setName]           = useState('')
   const [error, setError]         = useState('')
 
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    load()
+    window.electronAPI.getPrinters().then(setPrinters).catch(() => {})
+  }, [])
 
   async function load() {
     setRegisters(await window.electronAPI.getRegisters())
@@ -526,7 +530,7 @@ function RegistersSettings() {
   return (
     <>
       <p className="text-[#555] text-sm">
-        Cada caja se abre y se cierra por separado (por ejemplo: mostrador y pedidos a domicilio).
+        Cada caja se abre y se cierra por separado. Las órdenes que mandan sus tablas se imprimen solas en su impresora.
       </p>
       <div className="flex gap-2">
         <select value={kind} onChange={e => setKind(e.target.value)} className={INPUT + " !w-44"} aria-label="Tipo de caja">
@@ -550,6 +554,15 @@ function RegistersSettings() {
               <p className="text-xs text-[#555] mt-0.5">
                 {r.kind === 'pedidos' ? 'Pedidos (domicilio / recoger)' : 'Mostrador'} · {r.session_id ? `abierta por ${r.user_name}` : r.active ? 'habilitada' : 'deshabilitada'}
               </p>
+              <select value={r.printer_name} aria-label={`Impresora de ${r.name}`}
+                onChange={e => run(() => window.electronAPI.updateRegister(r.id, { printer_name: e.target.value }))}
+                className="mt-2 text-xs text-[#CCC] bg-[#252525] px-2 py-1 rounded max-w-[220px]">
+                <option value="">Impresora general</option>
+                {r.printer_name && !printers.some(p => p.name === r.printer_name) && (
+                  <option value={r.printer_name}>{r.printer_name} (no se encuentra)</option>
+                )}
+                {printers.map(p => <option key={p.name} value={p.name}>{p.displayName}</option>)}
+              </select>
             </div>
             <div className="flex items-center gap-4">
             <button onClick={() => run(() => window.electronAPI.updateRegister(r.id, { kind: r.kind === "pedidos" ? "mostrador" : "pedidos" }))}

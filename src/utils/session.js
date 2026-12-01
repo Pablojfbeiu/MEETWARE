@@ -44,7 +44,7 @@ export async function signOut() {
 // Contadores de la barra lateral: órdenes pendientes y (solo el dueño) cortes con stock bajo.
 export async function refreshAlerts() {
   const { user, setAlerts } = useAppStore.getState()
-  if (!user || user.role.startsWith('carnicero')) return
+  if (!['admin', 'cajero', 'secretaria'].includes(user?.role)) return
   try {
     const [stock, pending] = await Promise.all([
       user.role === 'admin' ? window.electronAPI.getStockAlerts() : { count: 0 },

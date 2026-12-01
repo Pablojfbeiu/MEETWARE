@@ -1,9 +1,10 @@
+import useAppStore from '../stores/appStore'
 import { useState } from 'react'
 import { Modal, ErrorText, INPUT, BTN_PRIMARY, BTN_SECONDARY } from './ui'
 import { PrinterIcon } from './icons'
 
 export async function printTicket(html) {
-  return window.electronAPI.printHtml(html)
+  return window.electronAPI.printHtml(html, useAppStore.getState().place?.register?.id)
 }
 
 // Vista previa del ticket tal como sale en la térmica. iframe sandbox: sin scripts.

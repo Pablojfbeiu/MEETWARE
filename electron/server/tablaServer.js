@@ -52,7 +52,7 @@ function clock() {
  * printComanda(saleId) imprime la comanda en la impresora de la caja (lo pasa main.js;
  * en pruebas se sustituye). Sin ella, imprimir comandas responde que no está disponible.
  */
-function createTablaServer({ staticDir, printComanda = null }) {
+function createTablaServer({ staticDir, printComanda = null, onOrder = null }) {
   const tokens = new Map()   // token → { station_id, user_id, user_name, expires }
   const fails = new Map()    // ip → { count, until }
   const root = staticDir ? path.resolve(staticDir) : null
@@ -149,13 +149,15 @@ function createTablaServer({ staticDir, printComanda = null }) {
         id: s.id, name: s.name, kind: s.kind, register_name: s.register_name, register_kind: s.register_kind,
         roles: stations.allowedRoles(s),
       })),
-      users: getDB().prepare("SELECT id, name, role FROM users WHERE active = 1 AND role <> 'cajero' ORDER BY name").all(),
+      users: getDB().prepare("SELECT id, name, role FROM users WHERE active = 1 AND role NOT IN ('cajero', 'encargado') ORDER BY name").all(),
     }),
     'POST /api/tabla/login': (req, body) => login(req.socket.remoteAddress, body),
     'POST /api/tabla/logout': (req) => { tokens.delete(session(req).token); return { ok: true } },
     'GET /api/tabla/me': (req) => {
       const s = session(req)
-      return { user: { id: s.user_id, name: s.user_name }, station: stations.getById(s.station_id), ...clock() }
+      const station = stations.getById(s.station_id)
+      const registerOpen = !!getDB().prepare("SELECT 1 FROM cash_sessions WHERE register_id = ? AND status = 'open'").get(station.register_id)
+      return { user: { id: s.user_id, name: s.user_name }, station, register_open: registerOpen, ...clock() }
     },
     'GET /api/tabla/products': (req) => {
       session(req)
@@ -168,6 +170,7 @@ function createTablaServer({ staticDir, printComanda = null }) {
     'POST /api/tabla/orders': (req, body) => {
       const s = session(req)
       const sale = sales.createStationOrder({ ...body, station_id: s.station_id, user_id: s.user_id })
+      onOrder?.() // avisa a la fila de impresión; la orden ya quedó guardada
       return {
         id: sale.id, folio: sale.folio, total_cents: sale.total_cents, register_name: sale.register_name,
         order_type: sale.order_type, contact_name: sale.contact_name, deliver_at: sale.deliver_at,

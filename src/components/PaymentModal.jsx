@@ -1,9 +1,11 @@
 import { useState } from 'react'
+import Kbd from './Kbd'
 import { Modal, MoneyInput, ErrorText, BTN_PRIMARY, INPUT } from './ui'
 import { fmt, toCents, PAY_LABELS } from '../utils/format'
 
 const DENOMINATIONS = [2000, 5000, 10000, 20000, 50000, 100000] // centavos
 const METHODS = ['efectivo', 'tarjeta', 'transferencia', 'credito']
+const METHOD_KEYS = { efectivo: 'F5', tarjeta: 'F6', transferencia: 'F7', credito: 'F8' }
 
 /**
  * Cobro de una venta u orden. onConfirm({ payment_method, paid_cents, customer_id })
@@ -65,9 +67,14 @@ export default function PaymentModal({ total, customers = [], defaultCustomerId 
       title="Cobro"
       subtitle={subtitle}
       onClose={busy ? null : onClose}
+      keys={{
+        ...Object.fromEntries(METHODS.map(m => [METHOD_KEYS[m], busy ? null : () => selectMethod(m)])),
+        F9: method === 'efectivo' && !busy ? () => setPaidStr((total / 100).toFixed(2)) : null,
+        Enter: confirm,
+      }}
       footer={
         <button onClick={confirm} disabled={!canPay || busy} className={`${BTN_PRIMARY} w-full py-3 text-base font-bold`}>
-          {label}
+          {label}<Kbd>Enter</Kbd>
         </button>
       }
     >
@@ -88,7 +95,8 @@ export default function PaymentModal({ total, customers = [], defaultCustomerId 
                   method === m ? 'bg-[#C0392B] text-white' : 'bg-[#252525] text-[#888] hover:text-white'
                 }`}
               >
-                {PAY_LABELS[m]}
+                <span className="block">{PAY_LABELS[m]}</span>
+                <Kbd>{METHOD_KEYS[m]}</Kbd>
               </button>
             ))}
           </div>
@@ -97,7 +105,7 @@ export default function PaymentModal({ total, customers = [], defaultCustomerId 
         {method === 'efectivo' && (
           <div>
             <p className="text-xs text-[#555] uppercase tracking-wider mb-2">Recibido</p>
-            <MoneyInput autoFocus value={paidStr} onChange={setPaidStr} onEnter={confirm}
+            <MoneyInput autoFocus value={paidStr} onChange={setPaidStr}
               placeholder={(total / 100).toFixed(2)} className="py-2.5" />
             <div className="grid grid-cols-4 gap-1.5 mt-3">
               {DENOMINATIONS.map(d => (
@@ -108,7 +116,7 @@ export default function PaymentModal({ total, customers = [], defaultCustomerId 
               ))}
               <button onClick={() => setPaidStr((total / 100).toFixed(2))}
                 className="col-span-2 bg-[#252525] hover:bg-[#333] text-[#888] hover:text-white text-xs py-2 rounded transition-colors">
-                Exacto
+                Exacto<Kbd>F9</Kbd>
               </button>
             </div>
             {paid >= total && (

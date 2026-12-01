@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import Kbd from '../../components/Kbd'
+import { useShortcuts } from '../../utils/shortcuts'
 import usePosStore from '../../stores/posStore'
 import useAppStore from '../../stores/appStore'
 import { TicketModal, printTicket } from '../../components/dialogs'
@@ -28,6 +30,7 @@ export default function CashClose() {
   const [ticket, setTicket]     = useState(null)
 
   useEffect(() => { loadOpen() }, [])
+  useShortcuts({ F2: open?.length ? () => setClosing('new') : null })
   useEffect(() => { loadHistory() }, [from, to])
 
   async function loadOpen() {
@@ -57,7 +60,7 @@ export default function CashClose() {
         </div>
         <button onClick={() => setClosing('new')} disabled={!open?.length}
           className={`${BTN_PRIMARY} flex items-center gap-2 text-sm px-4 py-2`}>
-          <LockIcon className="w-4 h-4" /> Nuevo cierre
+          <LockIcon className="w-4 h-4" /> Nuevo cierre<Kbd>F2</Kbd>
         </button>
       </div>
 
@@ -215,6 +218,7 @@ function CloseModal({ sessions, initialId, onClose, onClosed }) {
       subtitle={fmtLongDateTime(clock)}
       onClose={busy ? null : onClose}
       width="max-w-lg"
+      keys={{ F4: !confirming && session ? () => setConfirming(true) : null }} // cerrar la caja se confirma con clic
       footer={confirming ? (
         <div className="space-y-3">
           <p className="text-sm text-[#E0A030]">
@@ -229,7 +233,7 @@ function CloseModal({ sessions, initialId, onClose, onClosed }) {
         </div>
       ) : (
         <button onClick={() => setConfirming(true)} disabled={!session} className={`${BTN_PRIMARY} w-full py-3 font-semibold`}>
-          Guardar cierre · {fmt(totalDeclared)}
+          Guardar cierre · {fmt(totalDeclared)}<Kbd>F4</Kbd>
         </button>
       )}
     >

@@ -14,5 +14,7 @@ export default function TablaFrame({ url }) {
     return () => window.removeEventListener('message', onMessage)
   }, [])
 
-  return <iframe ref={frame} src={url} title="Tabla" className="block w-full h-screen border-0" />
+  return <iframe ref={frame} src={url} title="Tabla"
+    onLoad={() => frame.current?.contentWindow?.focus()} // el buscador queda listo para teclear
+    className="block w-full h-screen border-0" />
 }

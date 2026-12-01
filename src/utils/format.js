@@ -100,6 +100,7 @@ export const toCents = (str) => Math.round((parseFloat(str) || 0) * 100)
 // Mismos puestos que electron/services/roles.js
 export const ROLE_LABELS = {
   admin: 'Dueño',
+  encargado: 'Encargado',
   cajero: 'Cajera de caja',
   secretaria: 'Secretaria de pedidos',
   carnicero: 'Carnicero de caja',

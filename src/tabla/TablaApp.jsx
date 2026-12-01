@@ -4,7 +4,10 @@
 //    con los datos del cliente y la hora de entrega.
 //  - Preparación: el carnicero de pedidos ve lo que falta por preparar (Preparacion.jsx).
 // Nada de aquí puede cambiar precios.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import Kbd from '../components/Kbd'
+import { useShortcuts, useSearchFocus } from '../utils/shortcuts'
+import { matchProducts, pickProduct } from '../utils/search'
 import { fmt, fmtQty, fmtTime, fmtDeliver, ROLE_LABELS } from '../utils/format'
 import { api, store, TOKEN, LAST_STATION, BTN, RED, GRAY, INPUT, Cantidad, Header } from './shared'
 import Preparacion from './Preparacion'
@@ -181,35 +184,48 @@ function Despacho({ me, onLogout, onExpired }) {
   const [sending, setSending]   = useState(false)
   const [error, setError]       = useState('')
   const [sent, setSent]         = useState(null)
+  const [registerOpen, setRegisterOpen] = useState(me.register_open) // ¿está abierta la caja a la que manda?
+  const [searchMsg, setSearchMsg] = useState('')
+  const clientInput = useRef(null)
 
   const handle = (err) => (err.status === 401 ? onExpired() : setError(err.message))
   const loadProducts = () => api('products').then(setProducts).catch(handle)
   const loadOrders = () => api('orders').then(setOrders).catch(handle)
-  const loadClock = () => api('me').then(m => setClock({ now: m.now, today: m.today, tomorrow: m.tomorrow })).catch(() => {})
+  const loadStatus = () => api('me').then(m => {
+    setClock({ now: m.now, today: m.today, tomorrow: m.tomorrow })
+    setRegisterOpen(m.register_open)
+  }).catch(() => {})
 
   useEffect(() => {
     loadProducts()
     loadOrders()
     const a = setInterval(loadOrders, 10000)
-    const b = setInterval(() => { loadProducts(); loadClock() }, 60000)
-    return () => { clearInterval(a); clearInterval(b) }
+    const b = setInterval(loadProducts, 60000)
+    const c = setInterval(loadStatus, 4000)
+    return () => { clearInterval(a); clearInterval(b); clearInterval(c) }
   }, [])
 
   const total = cart.reduce((s, i) => s + Math.round(i.quantity * i.product.price_cents), 0)
-  const q = search.trim().toLowerCase()
   const categories = ['all', ...new Set(products.map(p => p.category).filter(Boolean))]
-  const filtered = products.filter(p => (cat === 'all' || p.category === cat) &&
-    (!q || p.name.toLowerCase().includes(q) || (p.code || '').toLowerCase().startsWith(q) || (p.alt_codes || []).includes(q)))
+  const filtered = matchProducts(products.filter(p => cat === 'all' || p.category === cat), search)
+  const finder = useSearchFocus(!!qty || !!sent)
 
   function open(product) {
     const existing = cart.find(i => i.product.id === product.id)
     setQty({ product, value: existing ? String(existing.quantity) : '' })
   }
 
-  function searchEnter(e) {
-    const exact = products.find(p => p.code === search.trim() || (p.alt_codes || []).includes(search.trim()))
-    const target = exact || (filtered.length === 1 ? filtered[0] : null)
-    if (target) { e.target.blur(); open(target); setSearch('') }
+  function searchKey(e) {
+    if (e.key === 'Escape') { setSearch(''); setSearchMsg('') }
+    if (e.key !== 'Enter') return
+    e.preventDefault() // que este mismo Enter no confirme el peso
+    if (e.repeat || !search.trim()) return
+    const target = pickProduct(products, search, filtered)
+    if (!target) return setSearchMsg(filtered.length ? 'Hay varios: escribe la clave completa o toca uno' : `No hay ningún corte con "${search.trim()}"`)
+    e.target.blur()
+    open(target)
+    setSearch('')
+    setSearchMsg('')
   }
 
   function setQuantity(product, value) {
@@ -230,6 +246,7 @@ function Despacho({ me, onLogout, onExpired }) {
   }
 
   async function send() {
+    if (!canSend) return
     setSending(true)
     setError('')
     try {
@@ -253,6 +270,7 @@ function Despacho({ me, onLogout, onExpired }) {
       loadOrders()
     } catch (err) {
       handle(err)
+      loadStatus()
     } finally {
       setSending(false)
     }
@@ -262,18 +280,37 @@ function Despacho({ me, onLogout, onExpired }) {
     pedido.contact_name.trim() && pedido.contact_phone.trim() && pedido.time &&
     (pedido.order_type === 'recoger' || pedido.contact_address.trim())
   )
+  const canSend = cart.length > 0 && !sending && pedidoOk && registerOpen
+
+  useShortcuts({
+    F2: finder.select,
+    F4: canSend ? send : null,
+    F8: () => clientInput.current?.focus(),
+    '*': finder.typeAnywhere,
+  })
 
   return (
     <div className="h-screen flex flex-col bg-[#1A1A1A] text-white">
       <Header title={station.name} subtitle={isPedidos ? `Toma de pedidos · ${station.register_name}` : `→ ${station.register_name}`}
         user={user} onLogout={onLogout} />
 
+      {!registerOpen && (
+        <p role="alert" className="shrink-0 bg-[#3A1A1A] text-white text-center text-lg font-semibold px-4 py-3">
+          {station.register_name} está cerrada. Pide que la abran para poder mandar.
+        </p>
+      )}
+
       <div className="flex-1 flex min-h-0 flex-col lg:flex-row">
         {/* Cortes */}
         <section className="flex-1 flex flex-col min-h-0 border-r border-[#2A2A2A]">
           <div className="p-3 shrink-0 space-y-2">
-            <input value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => e.key === 'Enter' && searchEnter(e)}
-              placeholder="Buscar corte o clave" className={INPUT} inputMode="search" />
+            <div className="relative">
+              <input ref={finder.ref} value={search} onChange={e => { setSearch(e.target.value); setSearchMsg('') }} onKeyDown={searchKey}
+                placeholder="Escribe la clave o el nombre y presiona Enter" aria-label="Buscar corte o clave" autoComplete="off"
+                className={`${INPUT} !pr-16`} inputMode="search" />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#AAA]"><Kbd>F2</Kbd></span>
+            </div>
+            {searchMsg && <p className="text-sm text-[#E0A030]">{searchMsg}</p>}
             {categories.length > 2 && (
               <div className="flex gap-1.5 overflow-x-auto">
                 {categories.map(c => (
@@ -324,7 +361,7 @@ function Despacho({ me, onLogout, onExpired }) {
                       className={`${BTN} py-3 ${pedido.order_type === v ? 'bg-[#C0392B] text-white' : 'bg-[#252525] text-[#AAA]'}`}>{l}</button>
                   ))}
                 </div>
-                <input value={pedido.contact_name} onChange={e => setP('contact_name', e.target.value)} placeholder="Nombre de quien pide *" className={INPUT} />
+                <input ref={clientInput} value={pedido.contact_name} onChange={e => setP('contact_name', e.target.value)} placeholder="Nombre de quien pide * (F8)" className={INPUT} />
                 <input value={pedido.contact_phone} onChange={e => setP('contact_phone', e.target.value)} placeholder="Teléfono *" inputMode="tel" className={INPUT} />
                 {pedido.order_type === 'domicilio' && (
                   <input value={pedido.contact_address} onChange={e => setP('contact_address', e.target.value)} placeholder="Dirección de entrega *" className={INPUT} />
@@ -348,13 +385,14 @@ function Despacho({ me, onLogout, onExpired }) {
                   placeholder="Indicaciones para el carnicero (ej. bisteces delgados)" className={INPUT} />
               </div>
             ) : (
-              <input value={reference} onChange={e => setReference(e.target.value)} placeholder="Seña del cliente (opcional)" className={`${INPUT} mt-2`} />
+              <input ref={clientInput} value={reference} onChange={e => setReference(e.target.value)} placeholder="Seña del cliente, opcional (F8)" className={`${INPUT} mt-2`} />
             )}
             {error && <p className="text-sm text-[#E5533D] bg-[#3A1A1A] rounded-lg px-3 py-2">{error}</p>}
           </div>
           <div className="p-3 border-t border-[#2A2A2A] shrink-0">
-            <button onClick={send} disabled={!cart.length || sending || !pedidoOk} className={`${RED} w-full py-4 text-lg`}>
+            <button onClick={send} disabled={!canSend} className={`${RED} w-full py-4 text-lg`}>
               {sending ? 'Guardando...' : isPedidos ? `Guardar pedido · ${fmt(total)}` : `Mandar a ${station.register_name} · ${fmt(total)}`}
+              <Kbd>F4</Kbd>
             </button>
           </div>
           <div className="border-t border-[#2A2A2A] p-3 max-h-48 overflow-y-auto shrink-0">
@@ -364,10 +402,20 @@ function Despacho({ me, onLogout, onExpired }) {
         </aside>
       </div>
 
-      {qty && <Cantidad {...qty} onCancel={() => setQty(null)} onConfirm={(v) => setQuantity(qty.product, v)} />}
+      {qty && (
+        <Cantidad {...qty} onCancel={() => setQty(null)} onConfirm={(v) => setQuantity(qty.product, v)}
+          onRemove={cart.some(i => i.product.id === qty.product.id) ? () => setQuantity(qty.product, '0') : undefined} />
+      )}
 
-      {sent && (
-        <div className="fixed inset-0 bg-black/85 flex items-center justify-center z-50 p-4" onClick={() => setSent(null)}>
+      {sent && <Enviada sent={sent} clock={clock} onClose={() => setSent(null)} />}
+    </div>
+  )
+}
+
+function Enviada({ sent, clock, onClose }) {
+  useShortcuts({ Enter: onClose, Escape: onClose }, { modal: true })
+  return (
+        <div className="fixed inset-0 bg-black/85 flex items-center justify-center z-50 p-4" onClick={onClose}>
           <div className="bg-[#1E1E1E] border border-[#2A2A2A] rounded-2xl p-8 text-center max-w-sm w-full">
             <p className="text-[#4CAF50] text-sm uppercase tracking-wider">
               {sent.order_type === 'mostrador' ? `Orden enviada a ${sent.register_name}` : 'Pedido guardado'}
@@ -379,13 +427,12 @@ function Despacho({ me, onLogout, onExpired }) {
                 : `${sent.order_type === 'domicilio' ? 'A domicilio' : 'Para recoger'} · ${sent.contact_name} · ${fmtDeliver(sent.deliver_at, clock)}. Ya está en la lista de preparación.`}
             </p>
             <p className="text-white font-mono text-xl mt-2">{fmt(sent.total_cents)}</p>
-            <button onClick={() => setSent(null)} className={`${RED} w-full py-4 mt-6 text-lg`}>
+            <button onClick={e => { e.stopPropagation(); onClose() }} className={`${RED} w-full py-4 mt-6 text-lg`}>
               {sent.order_type === 'mostrador' ? 'Siguiente cliente' : 'Nuevo pedido'}
+              <Kbd>Enter</Kbd>
             </button>
           </div>
         </div>
-      )}
-    </div>
   )
 }
 

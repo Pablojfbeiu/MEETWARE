@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import Kbd from '../../components/Kbd'
+import { useShortcuts } from '../../utils/shortcuts'
 import usePosStore from '../../stores/posStore'
 import { fmt, fmtTime, fmtDeliver } from '../../utils/format'
 
@@ -19,6 +21,7 @@ function beep() {
 export default function OrderQueue({ registerId }) {
   const { loadOrder, editingOrder, cart } = usePosStore()
   const [queue, setQueue] = useState([])
+  const [printing, setPrinting] = useState(null)
   const seen = useRef(null)
 
   useEffect(() => {
@@ -43,9 +46,36 @@ export default function OrderQueue({ registerId }) {
     loadOrder(await window.electronAPI.getSale(order.id))
   }
 
+  async function reprint(order) {
+    setPrinting(order.id)
+    try {
+      await window.electronAPI.printOrder(order.id)
+      setQueue(await window.electronAPI.getOrderQueue(registerId))
+    } catch (err) {
+      alert(err.message)
+    } finally {
+      setPrinting(null)
+    }
+  }
+
+  // F6 abre la primera orden que no esté ya en pantalla.
+  const next = queue.find(o => o.id !== editingOrder?.id)
+  useShortcuts({ F6: next ? () => take(next) : null })
+
   if (!queue.length) return null
+  const unprinted = queue.filter(o => o.print_status === 'error')
 
   return (
+    <>
+    {unprinted.map(o => (
+      <div key={o.id} className="shrink-0 bg-[#3A1A1A] px-4 py-2 flex items-center gap-3 text-sm text-white">
+        <span className="flex-1">La orden <b className="font-mono">{o.folio.slice(-3)}</b> no se imprimió. {o.print_error}</span>
+        <button onClick={() => reprint(o)} disabled={printing === o.id}
+          className="shrink-0 px-4 py-1.5 rounded bg-[#C0392B] hover:bg-[#A93226] disabled:opacity-50 font-semibold">
+          {printing === o.id ? 'Imprimiendo...' : 'Imprimir de nuevo'}
+        </button>
+      </div>
+    ))}
     <div className="shrink-0 border-b border-[#2A2A2A] bg-[#1C1710] px-4 py-2 flex items-center gap-2 overflow-x-auto">
       <span className="text-xs font-semibold text-[#E0A030] uppercase tracking-wider whitespace-nowrap">Por cobrar ({queue.length})</span>
       {queue.map(o => (
@@ -55,6 +85,7 @@ export default function OrderQueue({ registerId }) {
           }`}>
           <span className="font-mono font-bold text-white">{o.folio.slice(-3)}</span>
           <span className="text-white font-mono ml-2">{fmt(o.total_cents)}</span>
+          {o.id === next?.id && <Kbd>F6</Kbd>}
           {o.prep_status && (
             <span className={`ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded ${
               o.prep_status === 'listo' ? 'bg-[#1A3A2A] text-[#4CAF50]' : 'bg-[#3A2E12] text-[#E0A030]'
@@ -69,5 +100,6 @@ export default function OrderQueue({ registerId }) {
         </button>
       ))}
     </div>
+    </>
   )
 }

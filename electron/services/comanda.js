@@ -23,11 +23,14 @@ function deliverLabel(value, { today, tomorrow } = {}) {
 
 const TYPE = { domicilio: 'A DOMICILIO', recoger: 'PARA RECOGER', mostrador: 'MOSTRADOR' }
 
-function comandaHtml(sale, settings = {}, { today, tomorrow, printedAt } = {}) {
+const money = (cents) => `$${(Number(cents || 0) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`
+
+// prices: ticket de la orden de venta para cobrarla (sale solo en la caja al mandarla una tabla).
+function comandaHtml(sale, settings = {}, { today, tomorrow, printedAt, prices = false } = {}) {
   const width = settings.ticket_width === '80' ? 80 : 58
   const row = (l, r) => `<tr><td class="l">${l}</td><td>${r}</td></tr>`
   const items = (sale.items || []).map(i =>
-    `<tr class="item"><td class="q">${esc(qty(i.quantity, i.unit))}</td><td>${esc(i.product_name)}</td></tr>`).join('')
+    `<tr class="item"><td class="q">${esc(qty(i.quantity, i.unit))}</td><td>${esc(i.product_name)}${prices ? `<div class="p">${money(i.unit_price_cents)} = ${money(i.subtotal_cents)}</div>` : ''}</td></tr>`).join('')
   const when = deliverLabel(sale.deliver_at, { today, tomorrow })
   const paid = sale.status === 'completed'
 
@@ -47,11 +50,13 @@ function comandaHtml(sale, settings = {}, { today, tomorrow, printedAt } = {}) {
     td.l { white-space: nowrap; padding-right: 6px; }
     .item td { padding: 3px 0; font-size: 1.2em; }
     .item td.q { font-weight: bold; white-space: nowrap; padding-right: 8px; }
+    .p { font-size: .85em; text-align: right; white-space: nowrap; }
+    .total { text-align: right; font-weight: bold; font-size: 1.5em; margin: 4px 0; }
     .notes { border: 2px solid #000; padding: 3px; margin: 4px 0; font-weight: bold; }
     .pay { border: 2px solid #000; text-align: center; font-weight: bold; padding: 2px; margin: 4px 0; }
   </style></head><body>
     <div class="c b">${esc(settings.business_name || 'Mi Carnicería')}</div>
-    <div class="c">COMANDA</div>
+    <div class="c">${prices ? 'ORDEN DE VENTA' : 'COMANDA'}</div>
     <div class="folio">${esc(String(sale.folio).slice(-3))}</div>
     <div class="c">${esc(sale.folio)}</div>
     <div class="tipo">${TYPE[sale.order_type] || ''}</div>
@@ -60,14 +65,16 @@ function comandaHtml(sale, settings = {}, { today, tomorrow, printedAt } = {}) {
       ${sale.contact_name ? row('Cliente', `<span class="b">${esc(sale.contact_name)}</span>`) : ''}
       ${sale.contact_phone ? row('Tel.', esc(sale.contact_phone)) : ''}
       ${sale.contact_address ? row('Dirección', esc(sale.contact_address)) : ''}
+      ${prices && sale.reference ? row('Seña', `<span class="b">${esc(sale.reference)}</span>`) : ''}
     </table>
     <hr>
     <table>${items}</table>
     <hr>
+    ${prices ? `<div class="total">TOTAL ${money(sale.total_cents)}</div>` : ''}
     ${sale.notes ? `<div class="notes">${esc(sale.notes)}</div>` : ''}
     <div class="pay">${paid ? 'PAGADO' : 'POR COBRAR'}</div>
     <table>
-      ${sale.prepared_by_name ? row('Tomó', esc(sale.prepared_by_name)) : ''}
+      ${sale.prepared_by_name ? row(sale.order_type === 'mostrador' ? 'Despachó' : 'Tomó', esc(sale.prepared_by_name)) : ''}
       ${sale.register_name ? row('Caja', esc(sale.register_name)) : ''}
       ${printedAt ? row('Impresa', esc(String(printedAt).slice(0, 16))) : ''}
     </table>

@@ -1,3 +1,4 @@
+import useAppStore from '../../stores/appStore'
 import { useEffect, useState } from 'react'
 import usePosStore from '../../stores/posStore'
 
@@ -9,9 +10,10 @@ const fmtDateTime = (str) =>
     day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
   })
 
-const EMPTY_FORM = { name: '', phone: '', address: '', credit_limit: '' }
+const EMPTY_FORM = { name: '', phone: '', address: '', credit_limit: '', credit_allowed: true }
 
 export default function Customers() {
+  const owner = useAppStore(s => s.user.role === 'admin') // crédito y borrar clientes: solo el dueño
   const [customers, setCustomers] = useState([])
   const [loading, setLoading]     = useState(true)
   const [search, setSearch]       = useState('')
@@ -45,6 +47,7 @@ export default function Customers() {
       phone:        c.phone || '',
       address:      c.address || '',
       credit_limit: c.credit_limit_cents ? (c.credit_limit_cents / 100).toFixed(2) : '',
+      credit_allowed: !!c.credit_allowed,
     })
     setEditing(c); setError(''); setModal('edit')
   }
@@ -58,6 +61,7 @@ export default function Customers() {
       name:               form.name.trim(),
       phone:              form.phone.trim() || null,
       address:            form.address.trim() || null,
+      credit_allowed:     form.credit_allowed,
       credit_limit_cents: form.credit_limit ? Math.round(parseFloat(form.credit_limit) * 100) : 0,
     }
     try {
@@ -177,7 +181,7 @@ export default function Customers() {
                     </td>
                     <td className="py-3 text-[#888] font-mono">{c.phone || '—'}</td>
                     <td className="py-3 text-right text-[#888] font-mono">
-                      {c.credit_limit_cents > 0 ? fmt(c.credit_limit_cents) : 'Sin límite'}
+                      {!c.credit_allowed ? 'Sin crédito' : c.credit_limit_cents > 0 ? fmt(c.credit_limit_cents) : 'Sin límite'}
                     </td>
                     <td className="py-3 text-right font-mono font-medium">
                       <span className={c.balance_cents > 0 ? (over ? 'text-[#C0392B]' : 'text-[#E0A030]') : 'text-[#4CAF50]'}>
@@ -202,13 +206,13 @@ export default function Customers() {
                         >
                           <PencilIcon className="w-4 h-4" />
                         </button>
-                        <button
+                        {owner && <button
                           onClick={() => setConfirmDel(c)}
                           className="p-1.5 rounded hover:bg-[#3A1A1A] text-[#888] hover:text-[#C0392B] transition-colors"
                           title="Eliminar"
                         >
                           <TrashIcon className="w-4 h-4" />
-                        </button>
+                        </button>}
                       </div>
                     </td>
                   </tr>
@@ -236,14 +240,19 @@ export default function Customers() {
                     onChange={e => setForm({ ...form, phone: e.target.value })}
                     placeholder="55 1234 5678" className={INPUT} />
                 </Field>
-                <Field label="Límite de crédito">
+                {owner && <Field label="Límite de crédito">
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#555] text-sm">$</span>
                     <input type="number" step="0.01" min="0" value={form.credit_limit}
                       onChange={e => setForm({ ...form, credit_limit: e.target.value })}
                       placeholder="0 = sin límite" className={INPUT + ' pl-6'} />
                   </div>
-                </Field>
+                  <label className="flex items-center gap-2 mt-2 text-sm text-[#AAA] cursor-pointer">
+                    <input type="checkbox" checked={form.credit_allowed} className="accent-[#C0392B] w-4 h-4"
+                      onChange={e => setForm({ ...form, credit_allowed: e.target.checked })} />
+                    Puede comprar a crédito
+                  </label>
+                </Field>}
               </div>
               <Field label="Dirección (referencia para pedidos a domicilio)">
                 <textarea rows={2} value={form.address}

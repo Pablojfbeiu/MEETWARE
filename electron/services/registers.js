@@ -13,6 +13,14 @@ function getAll() {
   `).all()
 }
 
+// Impresora de una caja; si no tiene una propia, la general.
+function printerFor(registerId) {
+  const db = getDB()
+  const own = db.prepare('SELECT printer_name FROM registers WHERE id = ?').get(registerId ?? null)?.printer_name
+  const general = db.prepare("SELECT value FROM settings WHERE key = 'printer_name'").get()?.value
+  return String(own || general || '').trim()
+}
+
 // mostrador = gente que llega al local; pedidos = domicilio o para recoger.
 const KINDS = ['mostrador', 'pedidos']
 
@@ -26,7 +34,7 @@ function create({ name, kind = 'mostrador' }) {
   return db.prepare('SELECT * FROM registers WHERE id = ?').get(id)
 }
 
-function update(id, { name, active, kind }) {
+function update(id, { name, active, kind, printer_name }) {
   const db = getDB()
   const reg = db.prepare('SELECT * FROM registers WHERE id = ?').get(id)
   if (!reg) throw new Error('Caja no encontrada')
@@ -38,6 +46,10 @@ function update(id, { name, active, kind }) {
       throw new Error('Ya existe una caja con ese nombre')
     }
     db.prepare('UPDATE registers SET name = ? WHERE id = ?').run(n, id)
+  }
+
+  if (printer_name !== undefined) {
+    db.prepare('UPDATE registers SET printer_name = ? WHERE id = ?').run(String(printer_name ?? '').trim(), id)
   }
 
   if (kind !== undefined) {
@@ -61,4 +73,4 @@ function update(id, { name, active, kind }) {
   return db.prepare('SELECT * FROM registers WHERE id = ?').get(id)
 }
 
-module.exports = { getAll, create, update }
+module.exports = { printerFor, getAll, create, update }

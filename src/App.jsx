@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import Login from './screens/Login'
 import TablaFrame from './screens/Login/TablaFrame'
+import Kbd from './components/Kbd'
+import { useShortcuts } from './utils/shortcuts'
 import POS from './screens/POS'
 import Orders from './screens/Orders'
 import Sales from './screens/Sales'
@@ -21,14 +23,14 @@ import {
 } from './components/icons'
 import { version } from '../package.json'
 
-// staff = también cajera y secretaria (el sistema lo hace valer en services/access.js).
+// staff = también cajera y secretaria; manager = también el encargado (el sistema lo hace valer en services/access.js).
 // register = solo cuando se abrió una caja.
 const NAV = [
   { id: 'pos',       label: 'Caja',          icon: CashIcon, staff: true, register: true },
   { id: 'orders',    label: 'Órdenes',       icon: ClipboardIcon, badge: 'pendingOrders', staff: true },
   { id: 'sales',     label: 'Ventas',        icon: ReceiptIcon, staff: true },
   { id: 'closings',  label: 'Cierres',       icon: LockIcon, staff: true },
-  { id: 'inventory', label: 'Inventario',    icon: BoxIcon, badge: 'lowStock', warn: true },
+  { id: 'inventory', label: 'Inventario',    icon: BoxIcon, badge: 'lowStock', warn: true, manager: true },
   { id: 'customers', label: 'Clientes',      icon: UsersIcon, staff: true },
   { id: 'reports',   label: 'Reportes',      icon: ChartIcon },
   { id: 'catalog',   label: 'Catálogo',      icon: MeatIcon },
@@ -63,15 +65,16 @@ export default function App() {
 }
 
 function Shell({ user, place }) {
-  const [screen, setScreen] = useState(place.type === 'caja' ? 'pos' : 'closings')
+  const [screen, setScreen] = useState(place.type === 'caja' ? 'pos' : user.role === 'encargado' ? 'inventory' : 'closings')
   const session = usePosStore(s => s.session)
   const alerts  = useAppStore(s => s.alerts)
   const settings = useAppStore(s => s.settings)
   const Screen = SCREENS[screen]
   const nav = NAV.filter(n =>
-    (user.role === 'admin' || n.staff) && (!n.register || place.type === 'caja') && (!n.needs || settings[n.needs] === '1'))
+    (user.role === 'admin' || (user.role === 'encargado' ? n.manager : n.staff)) && (!n.register || place.type === 'caja') && (!n.needs || settings[n.needs] === '1'))
 
   useEffect(() => { refreshAdmin(); refreshAlerts() }, [])
+  useShortcuts(Object.fromEntries(nav.slice(0, 9).map((n, i) => [`Ctrl+${i + 1}`, () => navigate(n.id)])))
 
   function navigate(id) {
     setScreen(id)
@@ -91,7 +94,7 @@ function Shell({ user, place }) {
         </div>
 
         <nav className="flex flex-col gap-0.5 flex-1 px-2 py-3 overflow-y-auto">
-          {nav.map(({ id, label, icon: Icon, badge, warn }) => {
+          {nav.map(({ id, label, icon: Icon, badge, warn }, i) => {
             const count = badge ? alerts[badge] : 0
             const active = screen === id
             return (
@@ -114,6 +117,7 @@ function Shell({ user, place }) {
                     {count}
                   </span>
                 )}
+                {i < 9 && <span title={`Ctrl + ${i + 1}`} className="-ml-2"><Kbd>Ctrl {i + 1}</Kbd></span>}
               </button>
             )
           })}

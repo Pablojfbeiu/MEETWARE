@@ -12,16 +12,16 @@ function getById(id) {
 
 function create(data) {
   const db = getDB()
-  const { name, phone = null, address = null, credit_limit_cents = 0 } = data
+  const { name, phone = null, address = null, credit_limit_cents = 0, credit_allowed = true } = data
   const result = db.prepare(
-    'INSERT INTO customers (name, phone, address, credit_limit_cents) VALUES (?, ?, ?, ?)'
-  ).run(name, phone, address, credit_limit_cents)
+    'INSERT INTO customers (name, phone, address, credit_limit_cents, credit_allowed) VALUES (?, ?, ?, ?, ?)'
+  ).run(name, phone, address, credit_limit_cents, credit_allowed ? 1 : 0)
   return getById(result.lastInsertRowid)
 }
 
 function update(id, data) {
   const db = getDB()
-  const { name, phone, address, credit_limit_cents, active } = data
+  const { name, phone, address, credit_limit_cents, credit_allowed, active } = data
 
   const fields = []
   const values = []
@@ -30,6 +30,7 @@ function update(id, data) {
   if (phone              !== undefined) { fields.push('phone = ?');              values.push(phone) }
   if (address            !== undefined) { fields.push('address = ?');            values.push(address) }
   if (credit_limit_cents !== undefined) { fields.push('credit_limit_cents = ?'); values.push(credit_limit_cents) }
+  if (credit_allowed     !== undefined) { fields.push('credit_allowed = ?');     values.push(credit_allowed ? 1 : 0) }
   if (active             !== undefined) { fields.push('active = ?');             values.push(active) }
 
   if (!fields.length) return getById(id)
