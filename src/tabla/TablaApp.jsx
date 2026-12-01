@@ -5,32 +5,44 @@
 //  - Preparación: el carnicero de pedidos ve lo que falta por preparar (Preparacion.jsx).
 // Nada de aquí puede cambiar precios.
 import { useEffect, useState } from 'react'
-import { fmt, fmtQty, fmtTime, fmtDeliver } from '../utils/format'
+import { fmt, fmtQty, fmtTime, fmtDeliver, ROLE_LABELS } from '../utils/format'
 import { api, store, TOKEN, LAST_STATION, BTN, RED, GRAY, INPUT, Cantidad, Header } from './shared'
 import Preparacion from './Preparacion'
+
+// Dentro de la app de escritorio la persona ya entró con su PIN: llega un token en #t= y,
+// al salir, se avisa a la app para que regrese a su entrada.
+const EMBEDDED = window.parent !== window
+const tokenInUrl = /^#t=([a-f0-9]+)$/.exec(window.location.hash)
+if (tokenInUrl) {
+  store.set(TOKEN, tokenInUrl[1])
+  window.history.replaceState(null, '', window.location.pathname)
+}
 
 export default function TablaApp() {
   const [me, setMe] = useState(null)       // { user, station, now, today, tomorrow }
   const [checking, setChecking] = useState(true)
 
   useEffect(() => {
-    if (!store.get(TOKEN)) { setChecking(false); return }
-    api('me').then(setMe).catch(() => store.set(TOKEN, null)).finally(() => setChecking(false))
+    if (!store.get(TOKEN)) { leave(); setChecking(false); return }
+    api('me').then(setMe).catch(leave).finally(() => setChecking(false))
   }, [])
 
   async function logout() {
     try { await api('logout', { method: 'POST' }) } catch {}
-    store.set(TOKEN, null)
-    setMe(null)
+    leave()
   }
 
-  const expired = () => { store.set(TOKEN, null); setMe(null) }
+  function leave() {
+    store.set(TOKEN, null)
+    setMe(null)
+    if (EMBEDDED) window.parent.postMessage('meetware:salir', '*')
+  }
 
-  if (checking) return <div className="h-screen bg-[#1A1A1A]" />
+  if (checking || (!me && EMBEDDED)) return <div className="h-screen bg-[#1A1A1A]" />
   if (!me) return <Entrar onLogin={setMe} />
   return me.station.kind === 'preparacion'
-    ? <Preparacion me={me} onLogout={logout} onExpired={expired} />
-    : <Despacho me={me} onLogout={logout} onExpired={expired} />
+    ? <Preparacion me={me} onLogout={logout} onExpired={leave} />
+    : <Despacho me={me} onLogout={logout} onExpired={leave} />
 }
 
 const stationUse = (st) =>
@@ -38,10 +50,7 @@ const stationUse = (st) =>
   : st.register_kind === 'pedidos' ? `Toma pedidos para ${st.register_name}`
   : `Manda a ${st.register_name}`
 
-const whoAsks = (st) =>
-  st.kind === 'preparacion' ? '¿quién prepara?' : st.register_kind === 'pedidos' ? '¿quién toma el pedido?' : '¿quién despacha?'
-
-// ─── Entrar: tabla → persona → PIN ───────────────────────────────────
+// ─── Entrar: persona → tabla → PIN ───────────────────────────────────
 function Entrar({ onLogin }) {
   const [setup, setSetup]     = useState(null)
   const [station, setStation] = useState(null)
@@ -51,11 +60,7 @@ function Entrar({ onLogin }) {
   const [busy, setBusy]       = useState(false)
 
   useEffect(() => {
-    api('setup').then(s => {
-      setSetup(s)
-      const last = s.stations.find(st => String(st.id) === store.get(LAST_STATION))
-      if (last) setStation(last)
-    }).catch(err => setError(err.message))
+    api('setup').then(setSetup).catch(err => setError(err.message))
   }, [])
 
   async function enter() {
@@ -74,34 +79,52 @@ function Entrar({ onLogin }) {
   }
 
   const key = (k) => setPin(p => (k === '←' ? p.slice(0, -1) : (p + k).slice(0, 8)))
-  const people = station && setup ? setup.users.filter(u => (station.roles || []).includes(u.role)) : []
+  const tablesFor = (u) => setup.stations.filter(st => (st.roles || []).includes(u.role))
+  const people = setup ? setup.users.filter(u => tablesFor(u).length > 0) : []
+  const tables = user ? tablesFor(user) : []
+
+  // Si solo tiene una tabla, o ya usó una en este equipo, pasa directo al PIN.
+  function pickUser(u) {
+    const own = tablesFor(u)
+    setUser(u)
+    setStation(own.length === 1 ? own[0] : own.find(st => String(st.id) === store.get(LAST_STATION)) || null)
+  }
+
+  function back() {
+    setPin('')
+    setError('')
+    if (station && tables.length > 1) setStation(null)
+    else { setUser(null); setStation(null) }
+  }
 
   return (
-    <div className="min-h-screen bg-[#1A1A1A] flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
+    <div className="h-screen overflow-y-auto bg-[#1A1A1A] flex p-4">
+      <div className="w-full max-w-md m-auto">
         <p className="text-center text-[#C0392B] text-sm font-bold tracking-wider uppercase">{setup?.business_name || 'Meetware'}</p>
         <h1 className="text-center text-white text-2xl font-bold mt-1 mb-6">Tablas y pedidos</h1>
         {error && <p className="mb-4 text-center text-sm text-[#E5533D] bg-[#3A1A1A] rounded-lg px-3 py-2">{error}</p>}
 
-        {!setup ? null : !station ? (
-          <Step title="¿En qué tabla estás?">
-            {setup.stations.length === 0 && <p className="text-[#777] text-center text-sm">El administrador aún no da de alta tablas.</p>}
-            {setup.stations.map(st => (
+        {!setup ? null : !user ? (
+          <Step title="¿Quién eres?">
+            {people.length === 0 && <p className="text-[#777] text-center text-sm">El dueño aún no agrega tablas o personas que las usen.</p>}
+            {people.map(u => (
+              <button key={u.id} onClick={() => pickUser(u)} className={`${GRAY} w-full py-4 text-left px-5`}>
+                <span className="text-lg">{u.name}</span>
+                <span className="block text-xs text-[#888] font-normal">{ROLE_LABELS[u.role]}</span>
+              </button>
+            ))}
+          </Step>
+        ) : !station ? (
+          <Step title={`${user.name}, ¿qué tabla vas a usar?`} back={back}>
+            {tables.map(st => (
               <button key={st.id} onClick={() => setStation(st)} className={`${GRAY} w-full py-4 text-left px-5`}>
                 <span className="text-lg">{st.name}</span>
                 <span className="block text-xs text-[#888] font-normal">{stationUse(st)}</span>
               </button>
             ))}
           </Step>
-        ) : !user ? (
-          <Step title={`${station.name}: ${whoAsks(station)}`} back={() => setStation(null)}>
-            {people.length === 0 && <p className="text-[#777] text-center text-sm">No hay usuarios que puedan entrar a esta tabla.</p>}
-            {people.map(u => (
-              <button key={u.id} onClick={() => setUser(u)} className={`${GRAY} w-full py-4 text-lg`}>{u.name}</button>
-            ))}
-          </Step>
         ) : (
-          <Step title={`${user.name}, escribe tu PIN`} back={() => { setUser(null); setPin(''); setError('') }}>
+          <Step title={`${user.name}, escribe tu PIN para ${station.name}`} back={back}>
             <div className="text-center text-4xl tracking-[0.5em] text-white font-mono h-12">{'•'.repeat(pin.length) || ' '}</div>
             <div className="grid grid-cols-3 gap-2">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9', '←', '0'].map(k => (

@@ -1,7 +1,5 @@
 import { create } from 'zustand'
 
-const SESSION_KEY = 'meetware.session_id'
-
 const lineFor = (product, quantity, unitPrice = product.price_cents) => ({
   product,
   quantity,
@@ -12,16 +10,7 @@ const lineFor = (product, quantity, unitPrice = product.price_cents) => ({
 const usePosStore = create((set, get) => ({
   // Sesión de caja con la que trabaja esta computadora.
   session: null,
-  setSession: (session) => {
-    try {
-      if (session) localStorage.setItem(SESSION_KEY, String(session.id))
-      else localStorage.removeItem(SESSION_KEY)
-    } catch {}
-    set({ session })
-  },
-  rememberedSessionId: () => {
-    try { return Number(localStorage.getItem(SESSION_KEY)) || null } catch { return null }
-  },
+  setSession: (session) => set({ session }),
 
   cart: [],
 

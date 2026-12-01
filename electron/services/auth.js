@@ -2,6 +2,8 @@ const { getDB } = require('../db/database')
 const bcrypt = require('bcryptjs')
 
 const ADMIN_MINUTES = 10
+const MAX_FAILS = 5
+const LOCK_MS = 60000
 const ADMIN_REQUIRED = 'Solo el administrador puede hacer esto. Desbloquea con el PIN de administrador.'
 
 function verifyUserPin(userId, pin, roles) {
@@ -32,8 +34,12 @@ class AdminSessions {
   }
 
   unlock(key, pin) {
-    const admin = verifyAdminPin(pin)
-    this.sessions.set(key, { ...admin, until: this.now() + this.ttl })
+    return this.grant(key, verifyAdminPin(pin))
+  }
+
+  // El dueño que ya entró con su PIN no tiene que volver a escribirlo.
+  grant(key, { id, name }) {
+    this.sessions.set(key, { id, name, until: this.now() + this.ttl })
     return this.status(key)
   }
 
@@ -58,4 +64,45 @@ class AdminSessions {
   }
 }
 
-module.exports = { verifyUserPin, verifyAdminPin, AdminSessions, ADMIN_REQUIRED }
+/**
+ * Quién entró en cada ventana. Tras varios PIN equivocados, esa persona espera un minuto.
+ * current() vuelve a leer al usuario: si el dueño lo desactiva o le cambia el puesto, aplica al momento.
+ */
+class Logins {
+  constructor({ now = () => Date.now() } = {}) {
+    this.now = now
+    this.users = new Map() // ventana → id de usuario
+    this.fails = new Map() // id de usuario → { count, until }
+  }
+
+  login(key, userId, pin) {
+    const id = Number(userId)
+    const f = this.fails.get(id)
+    if (f && f.until > this.now()) throw new Error('Demasiados intentos. Espera un minuto.')
+    let user
+    try {
+      user = verifyUserPin(id, pin)
+    } catch (err) {
+      const count = (f && !f.until ? f.count : 0) + 1
+      this.fails.set(id, { count, until: count >= MAX_FAILS ? this.now() + LOCK_MS : 0 })
+      throw err
+    }
+    this.fails.delete(id)
+    this.users.set(key, id)
+    return user
+  }
+
+  logout(key) {
+    this.users.delete(key)
+  }
+
+  current(key) {
+    const id = this.users.get(key)
+    if (id === undefined) return null
+    const user = getDB().prepare('SELECT id, name, role FROM users WHERE id = ? AND active = 1').get(id)
+    if (!user) this.users.delete(key)
+    return user || null
+  }
+}
+
+module.exports = { verifyUserPin, verifyAdminPin, AdminSessions, Logins, ADMIN_REQUIRED }

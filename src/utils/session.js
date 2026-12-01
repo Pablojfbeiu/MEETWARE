@@ -1,24 +1,56 @@
 import usePosStore from '../stores/posStore'
 import useAppStore from '../stores/appStore'
 
-// Recupera la caja con la que trabajaba esta computadora (si sigue abierta).
-export async function restoreSession() {
-  const { rememberedSessionId, setSession } = usePosStore.getState()
-  const open = await window.electronAPI.getOpenCashSessions()
-  const remembered = rememberedSessionId()
-  const pick = open.find(s => s.id === remembered) || (open.length === 1 ? open[0] : null)
-  setSession(pick)
-  return { session: pick, open }
+// Abre lo que la persona eligió al entrar. Si la caja ya estaba abierta, sigue con ese turno.
+export async function openPlace({ type, register, station }) {
+  const { setPlace } = useAppStore.getState()
+  if (type === 'tabla') return setPlace({ type, url: await window.electronAPI.openTabla(station.id) })
+
+  const session = type === 'caja' && register.session_id
+    ? await window.electronAPI.getCashSession(register.session_id)
+    : null
+  usePosStore.getState().setSession(session)
+  setPlace(type === 'caja' ? { type, register } : { type })
 }
 
-// Contadores de la barra lateral: órdenes pendientes y cortes con stock bajo.
+function leavePlace() {
+  usePosStore.getState().clearCart()
+  usePosStore.getState().setSession(null)
+  useAppStore.getState().setPlace(null)
+}
+
+// No se pierde una venta a medias sin avisar.
+const canLeave = () =>
+  usePosStore.getState().cart.length === 0 || window.confirm('Hay una venta sin cobrar. ¿Salir y borrarla?')
+
+// Volver a "¿Qué vas a abrir?" sin cerrar la caja.
+export function changePlace() {
+  if (!canLeave()) return
+  useAppStore.getState().setAutoOpen(false)
+  leavePlace()
+}
+
+// Salir: la caja sigue abierta hasta que se haga el corte.
+export async function signOut() {
+  if (!canLeave()) return
+  await window.electronAPI.logout()
+  leavePlace()
+  const app = useAppStore.getState()
+  app.setAutoOpen(true)
+  app.setAdmin(null)
+  app.setUser(null)
+}
+
+// Contadores de la barra lateral: órdenes pendientes y (solo el dueño) cortes con stock bajo.
 export async function refreshAlerts() {
+  const { user, setAlerts } = useAppStore.getState()
+  if (!user || user.role.startsWith('carnicero')) return
   try {
     const [stock, pending] = await Promise.all([
-      window.electronAPI.getStockAlerts(),
+      user.role === 'admin' ? window.electronAPI.getStockAlerts() : { count: 0 },
       window.electronAPI.countPendingOrders(),
     ])
-    useAppStore.getState().setAlerts({ lowStock: stock.count, pendingOrders: pending })
+    setAlerts({ lowStock: stock.count, pendingOrders: pending })
   } catch {}
 }
 

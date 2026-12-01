@@ -1,0 +1,9 @@
+# Relevo de sucursales de Meetware. Pasos en README.md.
+name = "meetware-relay"
+main = "src/worker.js"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "meetware-relay"
+database_id = "PEGA-AQUI-EL-ID-DE-wrangler-d1-create"

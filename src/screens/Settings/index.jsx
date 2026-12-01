@@ -3,13 +3,14 @@ import { CashIcon, MeatIcon } from '../../components/icons'
 import PriceLists from './PriceLists'
 import ImportMicrosip from './ImportMicrosip'
 import Tablas from './Tablas'
+import Sucursales from './Sucursales'
 import useAppStore from '../../stores/appStore'
 import AdminGate from '../../components/AdminGate'
-import { ClipboardIcon } from '../../components/icons'
+import { ClipboardIcon, SwapIcon } from '../../components/icons'
 import { printTicket } from '../../components/dialogs'
 import { saleTicketHtml } from '../../utils/tickets'
 import { refreshSettings } from '../../utils/session'
-import { localDateTime } from '../../utils/format'
+import { localDateTime, ROLE_LABELS } from '../../utils/format'
 
 const BAUD_RATES = ['1200', '2400', '4800', '9600', '19200', '38400', '57600', '115200']
 
@@ -18,6 +19,7 @@ const TABS = [
   { id: 'registers', label: 'Cajas',      icon: CashIcon },
   { id: 'prices',    label: 'Listas de precios', icon: MeatIcon },
   { id: 'tablas',    label: 'Tablas', icon: ClipboardIcon },
+  { id: 'sucursales', label: 'Sucursales', icon: SwapIcon },
   { id: 'scale',     label: 'Báscula',    icon: ScaleIcon },
   { id: 'printer',   label: 'Impresora',  icon: PrinterIcon },
   { id: 'users',     label: 'Usuarios',   icon: UsersIcon },
@@ -232,6 +234,12 @@ export default function Settings() {
             </TabSection>
           )}
 
+          {tab === 'sucursales' && (
+            <TabSection title="Sucursales">
+              <Sucursales />
+            </TabSection>
+          )}
+
           {tab === 'prices' && (
             <TabSection title="Listas de precios">
               <PriceLists />
@@ -242,7 +250,7 @@ export default function Settings() {
           {tab === 'users' && (
             <TabSection title="Usuarios">
               <p className="text-[#555] text-sm mb-5">
-                Cada usuario tiene un PIN de 4 a 8 dígitos para abrir la caja.
+                Cada persona entra con su nombre y su PIN, y solo ve lo de su puesto. El PIN es de 4 a 6 números; el del dueño, de 6 a 8.
               </p>
               <NewUserForm onCreated={() => loadAll()} />
               <div className="space-y-3">
@@ -318,7 +326,7 @@ function UserRow({ user, onChangePinSuccess }) {
   const [err, setErr]       = useState('')
 
   async function handleChange() {
-    if (pin.length < 4) { setErr('Mínimo 4 dígitos'); return }
+    if (!pin) { setErr('Escribe el nuevo PIN'); return }
     if (pin !== confirm)  { setErr('Los PINs no coinciden'); return }
     setBusy(true)
     try {
@@ -338,7 +346,21 @@ function UserRow({ user, onChangePinSuccess }) {
         <div>
           <p className="text-white font-medium">{user.name}</p>
           <div className="flex items-center gap-2 mt-0.5">
-            <span className="text-xs text-[#555] bg-[#252525] px-2 py-0.5 rounded capitalize">{user.role}</span>
+            {user.role === 'admin' ? (
+              <span className="text-xs text-[#AAA] bg-[#252525] px-2 py-0.5 rounded">{ROLE_LABELS.admin}</span>
+            ) : (
+              <select
+                value={user.role} aria-label={`Puesto de ${user.name}`}
+                onChange={async (e) => {
+                  setErr('')
+                  try { await window.electronAPI.updateUser(user.id, { role: e.target.value }); onChangePinSuccess() }
+                  catch (ex) { setErr(ex.message) }
+                }}
+                className="text-xs text-[#CCC] bg-[#252525] px-2 py-1 rounded"
+              >
+                {Object.entries(ROLE_LABELS).filter(([r]) => r !== 'admin').map(([r, label]) => <option key={r} value={r}>{label}</option>)}
+              </select>
+            )}
             {!user.active && <span className="text-xs text-[#C0392B]">Inactivo</span>}
           </div>
         </div>
@@ -572,12 +594,10 @@ function NewUserForm({ onCreated }) {
 
   return (
     <div className="bg-[#1E1E1E] border border-[#2A2A2A] rounded-lg p-4 space-y-3">
-      <div className="grid grid-cols-[1fr_120px_110px] gap-3">
+      <div className="grid grid-cols-[1fr_190px_110px] gap-3">
         <input autoFocus value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Nombre" className={INPUT} />
         <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} className={INPUT}>
-          <option value="cajero">Cajero</option>
-          <option value="admin">Admin</option>
-          <option value="carnicero">Carnicero</option>
+          {Object.entries(ROLE_LABELS).map(([r, label]) => <option key={r} value={r}>{label}</option>)}
         </select>
         <input type="password" inputMode="numeric" maxLength={8} value={form.pin} placeholder="PIN"
           onChange={e => setForm({ ...form, pin: e.target.value.replace(/\D/g, '') })} className={INPUT} />

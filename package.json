@@ -1,6 +1,6 @@
 {
   "name": "meetware",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "description": "POS para carnicerías mexicanas",
   "main": "electron/main.js",
   "scripts": {
@@ -8,7 +8,8 @@
     "build": "vite build && electron-builder",
     "test": "node scripts/run-tests.js",
     "test:e2e": "vite build && node scripts/e2e.js",
-    "db:migrate": "node electron/db/migrate.js"
+    "db:migrate": "node electron/db/migrate.js",
+    "relay:local": "node scripts/relay-local.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

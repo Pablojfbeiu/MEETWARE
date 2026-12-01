@@ -5,7 +5,7 @@ import PaymentModal from '../../components/PaymentModal'
 import { printTicket } from '../../components/dialogs'
 import { Modal, Field, ErrorText, INPUT, BTN_PRIMARY, BTN_SECONDARY } from '../../components/ui'
 import {
-  SearchIcon, XIcon, CartIcon, BackspaceIcon, CheckIcon, SwapIcon, LockIcon, PrinterIcon, ClipboardIcon, AlertIcon,
+  SearchIcon, XIcon, CartIcon, BackspaceIcon, CheckIcon, LockIcon, PrinterIcon, ClipboardIcon, AlertIcon,
 } from '../../components/icons'
 import { fmt, fmtQty, fmtTime } from '../../utils/format'
 import { saleTicketHtml } from '../../utils/tickets'
@@ -20,7 +20,7 @@ const STOCK_TONE = {
 
 export default function Sell({ navigate }) {
   const {
-    session, setSession, cart, addItem, removeItem, clearCart, editingOrder, priceListId, setPriceListId,
+    session, cart, addItem, removeItem, clearCart, editingOrder, priceListId, setPriceListId,
   } = usePosStore()
   const settings = useAppStore(s => s.settings)
 
@@ -151,10 +151,6 @@ export default function Sell({ navigate }) {
         <div className="flex-1" />
         <button onClick={() => navigate('orders')} className="text-xs text-[#888] hover:text-white flex items-center gap-1.5 px-2 py-1.5 rounded hover:bg-[#222]">
           <ClipboardIcon className="w-4 h-4" /> Órdenes
-        </button>
-        <button onClick={() => setSession(null)} title="Trabajar con otra caja (no la cierra)"
-          className="text-xs text-[#888] hover:text-white flex items-center gap-1.5 px-2 py-1.5 rounded hover:bg-[#222]">
-          <SwapIcon className="w-4 h-4" /> Cambiar caja
         </button>
         <button onClick={() => navigate('closings')}
           className="text-xs text-[#E5533D] hover:text-white flex items-center gap-1.5 px-2 py-1.5 rounded hover:bg-[#3A1A1A]">

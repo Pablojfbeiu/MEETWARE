@@ -121,7 +121,7 @@ function getMovements(filters = {}) {
     SELECT m.*, p.name AS product_name, p.unit, u.name AS user_name,
            CASE m.ref_type
              WHEN 'sale'     THEN (SELECT folio FROM sales WHERE id = m.ref_id)
-             WHEN 'purchase' THEN (SELECT piece_type FROM purchases WHERE id = m.ref_id)
+             WHEN 'purchase' THEN (SELECT COALESCE(supplier, piece_type) FROM purchases WHERE id = m.ref_id)
            END AS ref_label
     FROM inventory_movements m
     JOIN products p ON p.id = m.product_id
@@ -169,47 +169,7 @@ function registerWaste({ product_id, quantity, reason, user_id = null }) {
   return { product_id, stock }
 }
 
-/**
- * Rendimiento aprendido: cómo se han repartido en cortes las últimas entradas
- * del mismo tipo de pieza. pct = kg del corte / kg brutos (ponderado por peso).
- */
-function suggestYield(pieceType, limit = 5) {
-  const db = getDB()
-  const purchases = db.prepare(`
-    SELECT id, gross_weight_kg FROM purchases
-    WHERE piece_type = ? AND gross_weight_kg > 0
-    ORDER BY created_at DESC, id DESC
-    LIMIT ?
-  `).all(pieceType, limit)
-
-  if (purchases.length === 0) return { piece_type: pieceType, samples: 0, waste_pct: 0, items: [] }
-
-  const grossTotal = purchases.reduce((s, p) => s + p.gross_weight_kg, 0)
-  const ids = purchases.map(p => p.id)
-  const rows = db.prepare(`
-    SELECT pi.product_id, pr.name AS product_name, SUM(pi.weight_kg) AS kg
-    FROM purchase_items pi
-    JOIN products pr ON pr.id = pi.product_id
-    WHERE pi.purchase_id IN (${ids.map(() => '?').join(',')})
-      AND pr.active = 1 AND pr.unit = 'kg'
-    GROUP BY pi.product_id
-    ORDER BY kg DESC
-  `).all(...ids)
-
-  const netTotal = rows.reduce((s, r) => s + r.kg, 0)
-  return {
-    piece_type: pieceType,
-    samples: purchases.length,
-    waste_pct: Math.max(0, 1 - netTotal / grossTotal),
-    items: rows.map(r => ({
-      product_id: r.product_id,
-      product_name: r.product_name,
-      pct: r.kg / grossTotal,
-    })),
-  }
-}
-
 module.exports = {
-  applyMovement, getStock, getAlerts, getMovements, adjust, registerWaste, suggestYield,
+  applyMovement, getStock, getAlerts, getMovements, adjust, registerWaste,
   AUTO_MIN_DAYS,
 }

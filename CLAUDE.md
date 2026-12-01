@@ -45,6 +45,9 @@ npm run build          # genera dist/ con instalador .exe para Windows
 
 # Migraciones de BD
 npm run db:migrate     # aplica migraciones pendientes de electron/db/migrations/
+
+# Sucursales
+npm run relay:local    # relevo de sucursales en http://localhost:8787 (sin Cloudflare); instalar el real: relay/README.md
 ```
 
 ---
@@ -60,29 +63,34 @@ meetware/
 │   │   ├── migrations/  — archivos .sql versionados (001_, 002_, 003_...); migrate.js los aplica
 │   │   └── database.js  — conexión SQLite
 │   └── services/
-│       ├── inventory.js — kardex (applyMovement), existencias, alertas, ajustes, mermas, rendimiento
+│       ├── inventory.js — kardex (applyMovement), existencias, alertas, ajustes, mermas
 │       ├── sales.js     — órdenes pendientes, cobro, cancelación con motivo
-│       ├── purchases.js — entradas: reparto de costo por corte y costo promedio
+│       ├── roles.js / access.js — puestos, qué abre cada uno y permisos de cada llamada IPC
+│       ├── purchases.js — entradas capturadas a mano y costo promedio
 │       ├── cashSession.js / registers.js — cajas, apertura con PIN, cierre por forma de pago
 │       ├── priceLists.js — listas de precios, precio por lista, claves (principal + alternas)
 │       ├── microsipImport.js + microsip/fdbReader.js — importa catálogo de Microsip (.FDB, Firebird 2.x) sin servidor
 │       ├── reports.js, customers.js, products.js, usersService.js, settingsService.js
 │       ├── printer.js   — impresión de tickets HTML (58/80 mm) en ventana oculta
+│       ├── branchSync.js — foto de la sucursal, envío al relevo (https de Node), lectura de la matriz
 │       └── helpers.js   — fecha local desde SQLite, round3
+├── relay/               — relevo de sucursales: Cloudflare Worker (src/core.js lógica, src/worker.js adaptador) + D1 (schema.sql)
 ├── src/
 │   ├── stores/          — Zustand: posStore (caja + carrito), appStore (config + alertas), catalogStore
 │   ├── screens/
+│   │   ├── Login/       — quién eres → PIN → qué vas a abrir; TablaFrame (tabla dentro de la app)
 │   │   ├── POS/         — apertura de caja + pantalla de venta (uso principal)
 │   │   ├── Orders/      — órdenes de venta (fecha/hora, folio, referencia)
 │   │   ├── Sales/       — ventas de mostrador (cobradas, por día y forma de pago)
 │   │   ├── CashClose/   — cierres de caja y reporte en formato ticket
 │   │   ├── Inventory/   — existencias, entradas de mercancía, movimientos (kardex)
 │   │   ├── Reports/     — ventas, utilidad por corte, mermas
+│   │   ├── Branches/    — matriz: ventas, cierres y existencias de cada sucursal (solo admin, menú solo si sync_views)
 │   │   ├── Catalog/, Customers/, Settings/
 │   ├── components/      — ui.jsx, icons.jsx, PaymentModal, SaleDetail, dialogs (ticket, motivo)
 │   └── utils/           — format.js (dinero, fechas, reloj corregido), tickets.js, session.js
 ├── tests/               — services.test.js
-└── scripts/             — run-tests.js, e2e.js, start-electron.js
+└── scripts/             — run-tests.js, e2e.js, start-electron.js, relay-local.js
 ```
 
 ---
@@ -92,12 +100,13 @@ meetware/
 | Término | Significado en este sistema |
 |---|---|
 | **Corte** | Un producto vendible con precio por kg o por pieza. Ej: "Diezmillo", "Molida especial", "Costilla". |
-| **Entrada** | Compra de una pieza de carne (media res, cuarto, etc.) que se desglosa en cortes y actualiza el inventario. |
-| **Merma** | Peso perdido en la transformación de una pieza en cortes (hueso, grasa, recortes). Se registra en `purchase_items.waste_kg`. |
+| **Entrada** | Mercancía que llega, capturada a mano: producto, kilos o piezas y costo opcional (sin costo, conserva el que tenía). |
+| **Merma** | Producto que se pierde (echado a perder, recortes). Se registra en Inventario con su motivo. `purchases.waste_kg` solo existe en entradas viejas (despiece). |
 | **Caja** | La sesión activa de ventas de un cajero. Se abre al inicio del día y se cierra con el cierre de caja. |
 | **Cierre** | Proceso de fin de día: el dueño cuadra el efectivo físico contra las ventas registradas y confirma el cierre del día. |
 | **Báscula** | Dispositivo conectado por serial que envía el peso. Si está conectada, el peso se auto-completa en caja. |
-| **PIN** | Contraseña de 4 dígitos para autenticar cajeros. Guardada como hash bcrypt. |
+| **PIN** | Con él entra cada persona: 4 a 6 números, 6 a 8 el dueño (los anteriores sirven hasta cambiarse). Hash bcrypt. |
+| **Puesto** | `users.role`: `admin` (Dueño), `cajero` (caja), `secretaria` (pedidos: toma, cobra y hace su corte), `carnicero` (tabla → caja), `carnicero_pedidos` (tabla → pedidos y preparación). Reglas en `services/roles.js`. |
 
 ---
 
@@ -110,19 +119,32 @@ meetware/
 
 **Hecho (v0.4.0):** tablas de carniceros (`stations`, rol `carnicero`): página web `tabla.html` servida en la red local por `electron/server/tablaServer.js` (puerto `tablas_port`, 4500); cada tabla manda órdenes solo a su caja asignada (`sales.register_id`, `station_id`, `prepared_by`); la caja las ve en "Por cobrar" (`OrderQueue.jsx`). Cajas `mostrador` o `pedidos` (pedidos exigen domicilio/recoger + contacto). Solo admin cambia catálogo, precios, importación y configuración: `admin()` en `main.js` + `AdminSessions` (PIN, 10 min por ventana).
 
-**Siguiente (pedido por el dueño, oct 2026):**
-1. Cajera de pedidos toma pedidos por web (celular/tablet) igual que la tabla del carnicero, con datos de contacto.
-2. Carniceros de pedidos: pantalla web con los pedidos que faltan por preparar, marcarlos como hechos e imprimir su ticket/comanda.
-3. Admin ve las sucursales extra de forma remota (requiere internet o VPN: hoy todo es local; decidir sincronización vs. acceso remoto antes de construir).
+**Hecho (v0.5.0):** pedidos por web y preparación (migración 006). La cajera de una caja `pedidos` levanta pedidos desde `tabla.html` con teléfono y hora de entrega (en mostrador no puede). Las tablas son `despacho` o `preparacion` (`stations.kind`). La de preparación (`src/tabla/Preparacion.jsx`, rutas `/api/tabla/prep*`) muestra los pedidos por preparar en orden de entrega, los marca como hechos con el peso real (`sales.prep_status` `pendiente`/`listo`, `ready_at`, `ready_by`; se puede deshacer) e imprime la comanda sin precios (`services/comanda.js`, impresora `comanda_printer`, vacío = la de tickets).
 
-**Pendiente:** importar clientes/saldos y existencias desde la base principal de Microsip (la `_EXP` solo trae catálogo), báscula serial (`serialport` no instalado; `scale:weight` ya se escucha en caja), permisos por rol (cajero vs admin), respaldo automático al cerrar caja.
+**Hecho (v0.6.0):** sucursales remotas, solo de ida (migración 007, `services/branchSync.js`, `relay/`). Decidido en nov 2026 contra VPN (Tailscale pide Win10+, ZeroTier dejó Win7 en la 1.8). Cada sucursal arma una foto (`buildSnapshot`, `version: 1`): ventas de los últimos 31 días por forma de pago (`reports.dailyBreakdown`), cajas abiertas, cierres con esperado/declarado/diferencia y existencias con alertas. La sube con `PUT /v1/snapshot` a un relevo Cloudflare Workers + D1 cada 5 min (`startSchedule`) y al cerrar caja (`pushSoon` en `cash:close`). Es una foto completa, no una cola: si no hubo internet, el siguiente envío lleva todo. Usa `https` de Node con su propio TLS (sirve en Win7 y detrás de CGNAT). La matriz guarda la `ADMIN_KEY` del relevo, da de alta sucursales (clave `mws_…` que se muestra una vez, guardada en el relevo como SHA-256) y las ve en el menú **Sucursales** (`src/screens/Branches/`, solo admin; aparece si `sync_views`). Configuración → Sucursales. Instalar el relevo: `relay/README.md`.
+
+**Hecho (nov 2026, sin versión todavía):**
+- Entradas a mano. Se quitó el desglose por canal y el rendimiento aprendido (el dueño lo quiere estudiar antes de retomarlo).
+- Puestos y acceso (migración 008): persona → PIN → qué abrir; si solo hay una opción, se abre sola. Permisos en el proceso principal (`access.js`): lo que no está en la lista del puesto es solo del dueño. Solo quien abrió la caja (o el dueño) la usa, la cierra o cancela sus ventas.
+
+**Siguiente (pedido por el dueño, 30 nov 2026; nada de esto está hecho):** 3 sucursales en lugares distintos, cada una con internet y su POS; la matriz también vende.
+1. Varias computadoras por sucursal (caja, pedidos y tablas separadas): una principal guarda los datos y las demás se conectan por cable o wifi, buscándola en la red o escribiendo su dirección. Probar en Windows 7.
+2. Primer arranque en la principal de la matriz: registrar sucursales, matriz y empleados. Las sucursales se conectan con un código corto, no con claves largas, y reciben empleados, productos y precios (iguales en todas, solo se cambian en la matriz).
+3. Envíos de la matriz con fecha, hora, kilos o piezas y quién los mandó. Entran solos y una sola vez. Botón "Llegó diferente": avisa al dueño, no cambia el inventario.
+4. Conteo completo el día que se revisa cada sucursal (los rápidos son opcionales), sin ver lo esperado. Diferencia en kilos y pesos por sucursal y fecha. El objetivo es detectar robos dentro de la sucursal. Hoy cajera y secretaria ven existencias al vender: ocultarlas al hacer esto (la API de tablas también las manda).
+5. El dueño usa otra computadora y el celular (solo consulta) por internet, sin depender de que la matriz esté prendida. Ve cortes de caja, inventario, envíos y faltantes.
+
+**Pendiente:** importar clientes/saldos y existencias desde la base principal de Microsip (la `_EXP` solo trae catálogo), báscula serial (`serialport` no instalado; `scale:weight` ya se escucha en caja), respaldo automático al cerrar caja.
 
 ## Trampas conocidas
 
 - **Hora:** Electron 22 trae tzdata 2022e y cree que México tiene horario de verano (se adelanta 1 h de abril a octubre). La hora de pared sale de SQLite (`helpers.localDate/localDateTime`) y en el renderer de `now()` en `src/utils/format.js`, nunca de `new Date()` ni `toISOString()`.
 - **Inventario:** nunca escribir `products.stock` directo; siempre `inventory.applyMovement()` dentro de la transacción del servicio.
 - **Tests:** `better-sqlite3` está compilado para Electron; `npm test` corre con `ELECTRON_RUN_AS_NODE=1`. `node:test` de Node 16 no tiene `beforeEach`.
+- **Permisos:** un canal IPC nuevo queda solo para el dueño hasta agregarlo en `access.js`. En `main.js`, toma a la persona de `me(event)`, nunca del `user_id` que mande la pantalla. `cash.open` solo omite el PIN con su segundo parámetro (`{ authenticated: true }`), que la pantalla no puede mandar.
+- **Tabla en la app:** va en un `iframe` (sin preload), recibe su token en `#t=` y avisa con `postMessage('meetware:salir')`. Requiere `frame-src http://localhost:*` en el CSP de `index.html`.
 - **Tailwind:** `INPUT` trae `w-full`; para otro ancho usa `!w-*`.
+- **Sucursales:** los ajustes `sync_*` (URL, claves, estado del envío) solo los escribe `branchSync` con `settingsService.savePrivate`. `settings:get` regresa `publicGet()` (sin claves, con `sync_sends`/`sync_views`) y `settings:save` ignora `sync_*`. Electron 22 no trae `fetch`: usa `https` de Node. `relay/src/core.js` es ESM y no usa `Request`/`Response` para que `npm test` lo pruebe. Si cambia la forma de la foto, sube `SNAPSHOT_VERSION` en los dos lados y redespliega el relevo antes de repartir la app. Las horas de la foto son de la sucursal; la edad ("hace 3 min") se mide con el reloj del relevo (`server_now`).
 - **iCloud:** el proyecto está en iCloud y `node_modules` puede quedar "dataless" (vite/electron-builder se congelan). Compila con `bash scripts/build-local.sh dist|win`, que trabaja en `$TMPDIR/meetware-build`. `win` deja `release/Meetware-<ver>-win-x64.zip` con `LEEME.txt` (plantilla en `scripts/win/`); baja `better-sqlite3` precompilado para Windows y sin Wine el `.exe` sale con ícono genérico. `asarUnpack: **/*.node` es obligatorio.
 - **Skills del proyecto:** `.claude/skills/meetware-run` (correr la app y pruebas), `meetware-build` (zip/instalador y prueba de humo), `meetware-feature` (receta migración → servicio → IPC → pantalla → pruebas).
 

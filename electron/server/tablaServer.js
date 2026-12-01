@@ -80,10 +80,34 @@ function createTablaServer({ staticDir, printComanda = null }) {
     req.on('error', reject)
   })
 
+  // Si el dueño desactiva a la persona o la tabla, o les cambia el puesto, la sesión deja de servir.
+  const stillAllowed = ({ station_id, user_id }) => {
+    const user = getDB().prepare('SELECT role FROM users WHERE id = ? AND active = 1').get(user_id)
+    const station = stations.getAll().find(st => st.id === station_id)
+    return !!user && !!station && stations.allowedRoles(station).includes(user.role)
+  }
+
+  function issueToken(station, user) {
+    const token = crypto.randomBytes(24).toString('hex')
+    tokens.set(token, { station_id: station.id, user_id: user.id, user_name: user.name, expires: Date.now() + SESSION_HOURS * 3600000 })
+    return token
+  }
+
+  // Para quien ya entró con su PIN en la app de escritorio.
+  function openFor(user, stationId) {
+    const station = stations.getById(Number(stationId))
+    if (!station.active || !station.register_active) throw new Error('Tabla no disponible')
+    if (!stations.allowedRoles(station).includes(user.role)) throw new Error('Tu puesto no usa esa tabla')
+    return issueToken(station, user)
+  }
+
   const session = (req) => {
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
     const s = tokens.get(token)
-    if (!s || s.expires < Date.now()) { tokens.delete(token); throw new HttpError(401, 'Vuelve a entrar con tu PIN') }
+    if (!s || s.expires < Date.now() || !stillAllowed(s)) {
+      tokens.delete(token)
+      throw new HttpError(401, 'Vuelve a entrar con tu PIN')
+    }
     return { token, ...s }
   }
 
@@ -101,9 +125,7 @@ function createTablaServer({ staticDir, printComanda = null }) {
       throw new HttpError(401, err.message)
     }
     fails.delete(ip)
-    const token = crypto.randomBytes(24).toString('hex')
-    tokens.set(token, { station_id: station.id, user_id: user.id, user_name: user.name, expires: Date.now() + SESSION_HOURS * 3600000 })
-    return { token, user, station }
+    return { token: issueToken(station, user), user, station }
   }
 
   // Tabla de preparación de la sesión, y que el pedido sea de su caja de pedidos.
@@ -127,7 +149,7 @@ function createTablaServer({ staticDir, printComanda = null }) {
         id: s.id, name: s.name, kind: s.kind, register_name: s.register_name, register_kind: s.register_kind,
         roles: stations.allowedRoles(s),
       })),
-      users: getDB().prepare("SELECT id, name, role FROM users WHERE active = 1 AND role IN ('carnicero', 'cajero', 'admin') ORDER BY name").all(),
+      users: getDB().prepare("SELECT id, name, role FROM users WHERE active = 1 AND role <> 'cajero' ORDER BY name").all(),
     }),
     'POST /api/tabla/login': (req, body) => login(req.socket.remoteAddress, body),
     'POST /api/tabla/logout': (req) => { tokens.delete(session(req).token); return { ok: true } },
@@ -208,6 +230,7 @@ function createTablaServer({ staticDir, printComanda = null }) {
 
   return {
     server,
+    openFor,
     listen: (port, host = '0.0.0.0') => new Promise((resolve, reject) => {
       server.once('error', reject)
       server.listen(port, host, () => { server.off('error', reject); resolve(server.address().port) })

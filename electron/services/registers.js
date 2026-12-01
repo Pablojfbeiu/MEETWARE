@@ -5,7 +5,7 @@ function getAll() {
   return getDB().prepare(`
     SELECT r.*,
            cs.id AS session_id, cs.opened_at, cs.opening_amount_cents,
-           u.name AS user_name
+           cs.user_id AS session_user_id, u.name AS user_name
     FROM registers r
     LEFT JOIN cash_sessions cs ON cs.register_id = r.id AND cs.status = 'open'
     LEFT JOIN users u          ON u.id = cs.user_id

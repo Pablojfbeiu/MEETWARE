@@ -190,12 +190,10 @@ export default function Reports() {
 
             {(purchases?.count > 0 || manualWaste?.kg > 0) && (
               <Section title="Compras y mermas">
-                <div className="grid grid-cols-4 gap-4">
-                  <Kpi label="Entradas" value={purchases.count} sub={`${fmtKg(purchases.gross_kg, 1)} brutos`} />
+                <div className="grid grid-cols-3 gap-4">
+                  <Kpi label="Entradas" value={purchases.count} sub={`${fmtKg(purchases.kg, 1)} recibidos`} />
                   <Kpi label="Costo de compras" value={fmt(purchases.cost_cents)} />
-                  <Kpi label="Merma en despiece" value={fmtKg(purchases.waste_kg, 1)}
-                    sub={`${pct(purchases.waste_kg, purchases.gross_kg).toFixed(1)}% del peso bruto`} tone={purchases.waste_kg > 0 ? 'warn' : undefined} />
-                  <Kpi label="Merma en mostrador" value={fmtKg(manualWaste.kg, 2)}
+                  <Kpi label="Merma" value={fmtKg(manualWaste.kg, 2)}
                     sub={manualWaste.cost_cents ? `${fmt(manualWaste.cost_cents)} a costo` : 'producto echado a perder, recortes'} tone={manualWaste.kg > 0 ? 'bad' : undefined} />
                 </div>
               </Section>

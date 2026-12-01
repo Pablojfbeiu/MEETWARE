@@ -312,7 +312,7 @@ function PaymentModal({ customer, onClose, onDone }) {
       const session = usePosStore.getState().session
       const updated = await window.electronAPI.addCustomerPayment({
         customer_id: customer.id, amount_cents: cents, method, notes: notes.trim() || null,
-        cash_session_id: session?.id ?? null, created_by: session?.user_id ?? null,
+        cash_session_id: session?.id ?? null,
       })
       onDone(updated)
     } catch (e) {

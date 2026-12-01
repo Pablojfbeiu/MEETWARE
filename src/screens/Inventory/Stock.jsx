@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import usePosStore from '../../stores/posStore'
 import { Modal, Field, ErrorText, Spinner, Empty, Kpi, INPUT, BTN_PRIMARY, BTN_SECONDARY } from '../../components/ui'
 import { BoxIcon, SearchIcon, ScaleIcon, TrashIcon } from '../../components/icons'
 import { fmt, fmtQty, fmtKg, fmtDateTime } from '../../utils/format'
@@ -13,7 +12,6 @@ const STATUS = {
 
 // Existencias en tiempo real: cada venta, entrada, cancelación y ajuste las mueve solas.
 export default function Stock({ onNewEntry }) {
-  const userId = usePosStore(s => s.session?.user_id ?? null)
   const [rows, setRows]       = useState(null)
   const [search, setSearch]   = useState('')
   const [onlyAlerts, setOnlyAlerts] = useState(false)
@@ -151,8 +149,8 @@ export default function Stock({ onNewEntry }) {
         </div>
       )}
 
-      {modal?.kind === 'count' && <CountModal product={modal.product} userId={userId} onClose={() => setModal(null)} onDone={done} />}
-      {modal?.kind === 'waste' && <WasteModal product={modal.product} userId={userId} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === 'count' && <CountModal product={modal.product} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === 'waste' && <WasteModal product={modal.product} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === 'min' && <MinModal product={modal.product} onClose={() => setModal(null)} onDone={done} />}
     </div>
   )
@@ -169,7 +167,7 @@ function useSubmit(onDone) {
   return { busy, error, run }
 }
 
-function CountModal({ product, userId, onClose, onDone }) {
+function CountModal({ product, onClose, onDone }) {
   const [counted, setCounted] = useState('')
   const [reason, setReason]   = useState('')
   const { busy, error, run }  = useSubmit(onDone)
@@ -181,7 +179,7 @@ function CountModal({ product, userId, onClose, onDone }) {
       onClose={busy ? null : onClose}
       footer={
         <button disabled={busy || counted === '' || !(value >= 0)} className={`${BTN_PRIMARY} w-full py-2.5 text-sm`}
-          onClick={() => run(() => window.electronAPI.adjustStock({ product_id: product.id, counted: value, reason, user_id: userId }))}>
+          onClick={() => run(() => window.electronAPI.adjustStock({ product_id: product.id, counted: value, reason }))}>
           {busy ? 'Guardando...' : 'Ajustar existencia'}
         </button>
       }>
@@ -207,7 +205,7 @@ function CountModal({ product, userId, onClose, onDone }) {
 
 const WASTE_REASONS = ['Se echó a perder', 'Recorte / limpieza', 'Devolución de cliente', 'Consumo interno']
 
-function WasteModal({ product, userId, onClose, onDone }) {
+function WasteModal({ product, onClose, onDone }) {
   const [qty, setQty]       = useState('')
   const [reason, setReason] = useState('')
   const { busy, error, run } = useSubmit(onDone)
@@ -218,7 +216,7 @@ function WasteModal({ product, userId, onClose, onDone }) {
       onClose={busy ? null : onClose}
       footer={
         <button disabled={busy || !(value > 0) || !reason.trim()} className={`${BTN_PRIMARY} w-full py-2.5 text-sm`}
-          onClick={() => run(() => window.electronAPI.registerWaste({ product_id: product.id, quantity: value, reason, user_id: userId }))}>
+          onClick={() => run(() => window.electronAPI.registerWaste({ product_id: product.id, quantity: value, reason }))}>
           {busy ? 'Guardando...' : 'Registrar merma'}
         </button>
       }>

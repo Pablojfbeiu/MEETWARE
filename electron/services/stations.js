@@ -1,4 +1,5 @@
 const { getDB } = require('../db/database')
+const { stationRoles } = require('./roles')
 
 // Tablas de la red del local. Dos tipos:
 //  - despacho: manda órdenes a su caja. Si la caja es de pedidos, levanta pedidos (domicilio / recoger).
@@ -12,11 +13,7 @@ const SELECT = `
 `
 
 // Quién puede entrar a cada tabla con su PIN.
-function allowedRoles(station) {
-  if (station.kind === 'preparacion') return ['carnicero', 'admin']
-  if (station.register_kind === 'pedidos') return ['carnicero', 'cajero', 'admin'] // la cajera de pedidos
-  return ['carnicero', 'admin']
-}
+const allowedRoles = (station) => stationRoles(station)
 
 function getAll({ includeInactive = false } = {}) {
   return getDB().prepare(`${SELECT} ${includeInactive ? '' : 'WHERE st.active = 1'} ORDER BY st.name`).all()

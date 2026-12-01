@@ -79,8 +79,32 @@ export function fmtDeliver(value, days) {
   return `${day} ${hour12(m[2])}`
 }
 
+// ─── Sucursales ──────────────────────────────────────────────────────
+// Minutos entre dos horas ISO del relevo (su reloj, no el de esta computadora).
+export const minutesBetween = (fromIso, toIso) =>
+  fromIso && toIso ? Math.max(0, (Date.parse(toIso) - Date.parse(fromIso)) / 60000) : Infinity
+
+export function fmtAgo(fromIso, toIso) {
+  const min = minutesBetween(fromIso, toIso)
+  if (min === Infinity) return 'nunca'
+  if (min < 1) return 'hace un momento'
+  if (min < 60) return `hace ${Math.round(min)} min`
+  const h = Math.round(min / 60)
+  if (h < 48) return `hace ${h} h`
+  return `hace ${Math.round(h / 24)} días`
+}
+
 // "123.45" → 12345 centavos
 export const toCents = (str) => Math.round((parseFloat(str) || 0) * 100)
+
+// Mismos puestos que electron/services/roles.js
+export const ROLE_LABELS = {
+  admin: 'Dueño',
+  cajero: 'Cajera de caja',
+  secretaria: 'Secretaria de pedidos',
+  carnicero: 'Carnicero de caja',
+  carnicero_pedidos: 'Carnicero de pedidos',
+}
 
 export const PAY_LABELS = {
   efectivo: 'Efectivo',

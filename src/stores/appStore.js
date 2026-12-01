@@ -1,9 +1,21 @@
 import { create } from 'zustand'
 
-// Configuración del negocio y contadores de la barra lateral.
+// Quién entró, qué abrió, configuración del negocio y contadores de la barra lateral.
 const useAppStore = create((set) => ({
   settings: {},
   setSettings: (settings) => set({ settings }),
+
+  // Persona que entró con su PIN ({ id, name, role } | null).
+  user: null,
+  setUser: (user) => set({ user }),
+
+  // Lo que abrió: { type: 'oficina' } | { type: 'caja', register } | { type: 'tabla', url }
+  place: null,
+  setPlace: (place) => set({ place }),
+
+  // Al entrar, si solo hay una cosa que abrir, se abre sola; con "Cambiar" se muestra la lista.
+  autoOpen: true,
+  setAutoOpen: (autoOpen) => set({ autoOpen }),
 
   alerts: { lowStock: 0, pendingOrders: 0 },
   setAlerts: (alerts) => set({ alerts }),

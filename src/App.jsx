@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import Login from './screens/Login'
+import TablaFrame from './screens/Login/TablaFrame'
 import POS from './screens/POS'
 import Orders from './screens/Orders'
 import Sales from './screens/Sales'
@@ -8,46 +10,68 @@ import Reports from './screens/Reports'
 import Catalog from './screens/Catalog'
 import Customers from './screens/Customers'
 import Settings from './screens/Settings'
+import Branches from './screens/Branches'
 import usePosStore from './stores/posStore'
 import useAppStore from './stores/appStore'
-import { restoreSession, refreshAlerts, refreshSettings } from './utils/session'
+import { changePlace, signOut, refreshAlerts, refreshSettings } from './utils/session'
 import { refreshAdmin } from './components/AdminGate'
-import { fmtTime, syncClock } from './utils/format'
+import { fmtTime, syncClock, ROLE_LABELS } from './utils/format'
 import {
-  CashIcon, ClipboardIcon, ReceiptIcon, LockIcon, BoxIcon, UsersIcon, ChartIcon, MeatIcon, GearIcon,
+  CashIcon, ClipboardIcon, ReceiptIcon, LockIcon, BoxIcon, UsersIcon, ChartIcon, MeatIcon, GearIcon, StoreIcon,
 } from './components/icons'
+import { version } from '../package.json'
 
+// staff = también cajera y secretaria (el sistema lo hace valer en services/access.js).
+// register = solo cuando se abrió una caja.
 const NAV = [
-  { id: 'pos',       label: 'Caja',          icon: CashIcon },
-  { id: 'orders',    label: 'Órdenes',       icon: ClipboardIcon, badge: 'pendingOrders' },
-  { id: 'sales',     label: 'Ventas',        icon: ReceiptIcon },
-  { id: 'closings',  label: 'Cierres',       icon: LockIcon },
+  { id: 'pos',       label: 'Caja',          icon: CashIcon, staff: true, register: true },
+  { id: 'orders',    label: 'Órdenes',       icon: ClipboardIcon, badge: 'pendingOrders', staff: true },
+  { id: 'sales',     label: 'Ventas',        icon: ReceiptIcon, staff: true },
+  { id: 'closings',  label: 'Cierres',       icon: LockIcon, staff: true },
   { id: 'inventory', label: 'Inventario',    icon: BoxIcon, badge: 'lowStock', warn: true },
-  { id: 'customers', label: 'Clientes',      icon: UsersIcon },
+  { id: 'customers', label: 'Clientes',      icon: UsersIcon, staff: true },
   { id: 'reports',   label: 'Reportes',      icon: ChartIcon },
   { id: 'catalog',   label: 'Catálogo',      icon: MeatIcon },
+  // Solo en la matriz (tiene la clave de administrador del relevo).
+  { id: 'branches',  label: 'Sucursales',    icon: StoreIcon, needs: 'sync_views' },
   { id: 'settings',  label: 'Configuración', icon: GearIcon },
 ]
 
 const SCREENS = {
   pos: POS, orders: Orders, sales: Sales, closings: CashClose, inventory: Inventory,
-  customers: Customers, reports: Reports, catalog: Catalog, settings: Settings,
+  customers: Customers, reports: Reports, catalog: Catalog, branches: Branches, settings: Settings,
 }
 
+// Sin entrar o sin elegir qué abrir → entrada. Carniceros → su tabla. Los demás → caja o administración.
 export default function App() {
-  const [screen, setScreen] = useState('pos')
-  const [ready, setReady]   = useState(false)
-  const session = usePosStore(s => s.session)
-  const alerts  = useAppStore(s => s.alerts)
-  const Screen = SCREENS[screen]
+  const [ready, setReady] = useState(false)
+  const user  = useAppStore(s => s.user)
+  const place = useAppStore(s => s.place)
 
   useEffect(() => {
     const sync = () => window.electronAPI.getNow().then(syncClock).catch(() => {})
-    Promise.all([sync(), restoreSession().catch(() => {}), refreshSettings(), refreshAlerts()])
-      .finally(() => setReady(true))
+    const current = window.electronAPI.getCurrentUser().then(useAppStore.getState().setUser).catch(() => {})
+    Promise.all([sync(), refreshSettings(), current]).finally(() => setReady(true))
     const id = setInterval(() => { sync(); refreshAlerts() }, 60000)
     return () => clearInterval(id)
   }, [])
+
+  if (!ready) return <div className="h-screen bg-[#1A1A1A]" />
+  if (!user || !place) return <Login />
+  if (place.type === 'tabla') return <TablaFrame url={place.url} />
+  return <Shell key={`${user.id}-${place.type}-${place.register?.id}`} user={user} place={place} />
+}
+
+function Shell({ user, place }) {
+  const [screen, setScreen] = useState(place.type === 'caja' ? 'pos' : 'closings')
+  const session = usePosStore(s => s.session)
+  const alerts  = useAppStore(s => s.alerts)
+  const settings = useAppStore(s => s.settings)
+  const Screen = SCREENS[screen]
+  const nav = NAV.filter(n =>
+    (user.role === 'admin' || n.staff) && (!n.register || place.type === 'caja') && (!n.needs || settings[n.needs] === '1'))
+
+  useEffect(() => { refreshAdmin(); refreshAlerts() }, [])
 
   function navigate(id) {
     setScreen(id)
@@ -67,7 +91,7 @@ export default function App() {
         </div>
 
         <nav className="flex flex-col gap-0.5 flex-1 px-2 py-3 overflow-y-auto">
-          {NAV.map(({ id, label, icon: Icon, badge, warn }) => {
+          {nav.map(({ id, label, icon: Icon, badge, warn }) => {
             const count = badge ? alerts[badge] : 0
             const active = screen === id
             return (
@@ -96,23 +120,25 @@ export default function App() {
         </nav>
 
         <div className="px-4 py-3 border-t border-[#2A2A2A]">
-          {session ? (
-            <div className="text-xs">
-              <p className="text-[#4CAF50] flex items-center gap-1.5 font-medium">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#4CAF50]" />
-                {session.register_name}
-              </p>
-              <p className="text-[#666] mt-0.5 truncate">{session.user_name} · desde {fmtTime(session.opened_at)}</p>
-            </div>
-          ) : (
-            <p className="text-[#555] text-xs">Sin caja abierta</p>
+          <p className="text-white text-sm font-medium truncate">{user.name}</p>
+          <p className="text-[#888] text-xs">{ROLE_LABELS[user.role]}</p>
+          {place.type === 'caja' && (
+            <p className={`text-xs mt-1 ${session ? 'text-[#4CAF50]' : 'text-[#888]'}`}>
+              {place.register.name} · {session ? `abierta ${fmtTime(session.opened_at)}` : 'cerrada'}
+            </p>
           )}
-          <p className="text-[#333] text-[10px] mt-2">v0.4.0</p>
+          <div className="flex gap-2 mt-3">
+            {user.role === 'admin' && (
+              <button onClick={changePlace} className="flex-1 py-2 rounded bg-[#222] hover:bg-[#333] text-[#CCC] text-sm">Cambiar</button>
+            )}
+            <button onClick={signOut} className="flex-1 py-2 rounded bg-[#222] hover:bg-[#333] text-[#CCC] text-sm">Salir</button>
+          </div>
+          <p className="text-[#333] text-[10px] mt-2">v{version}</p>
         </div>
       </aside>
 
       <main className="flex-1 overflow-hidden">
-        {ready ? <Screen navigate={navigate} /> : null}
+        <Screen navigate={navigate} />
       </main>
     </div>
   )

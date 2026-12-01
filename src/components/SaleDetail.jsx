@@ -41,7 +41,7 @@ export default function SaleDetail({ saleId, onClose, onChanged, navigate }) {
   }
 
   async function handleCancel(reason) {
-    await window.electronAPI.cancelSale(sale.id, reason, session?.user_id ?? null)
+    await window.electronAPI.cancelSale(sale.id, reason)
     await changed()
   }
 

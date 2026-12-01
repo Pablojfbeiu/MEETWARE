@@ -21,7 +21,8 @@ const priceLists = require('../electron/services/priceLists')
 const microsip  = require('../electron/services/microsipImport')
 const stations  = require('../electron/services/stations')
 const users     = require('../electron/services/usersService')
-const { AdminSessions } = require('../electron/services/auth')
+const { AdminSessions, Logins } = require('../electron/services/auth')
+const access = require('../electron/services/access')
 const { createTablaServer } = require('../electron/server/tablaServer')
 const http = require('http')
 const os = require('os')
@@ -232,63 +233,48 @@ test('crédito respeta el límite del cliente', () => {
 
 // ─── Entradas de mercancía ──────────────────────────────────────────
 
-test('allocateCost reparte por valor y cuadra al centavo', () => {
-  const costs = purchases.allocateCost(100001, [
-    { weight_kg: 10, price_cents: 20000 },
-    { weight_kg: 10, price_cents: 10000 },
-    { weight_kg: 5,  price_cents: 0 },
-  ])
-  assert.equal(costs.reduce((s, c) => s + c, 0), 100001)
-  assert.ok(costs[0] > costs[1])
-  assert.equal(costs[2], 0)
-
-  const byWeight = purchases.allocateCost(900, [{ weight_kg: 1, price_cents: 0 }, { weight_kg: 2, price_cents: 0 }])
-  assert.deepEqual(byWeight, [300, 600])
-})
-
-test('la entrada suma inventario, calcula merma y costo promedio por corte', () => {
+test('la entrada se captura a mano: kilos y piezas, costo opcional y costo promedio', () => {
   const filete = kg('Filete', 30000)
   const molida = kg('Molida', 15000, { stock: 10, cost_cents: 9000 })
+  const chorizo = products.create({ name: 'Chorizo', category: 'Cerdo', unit: 'pieza', price_cents: 3800, cost_cents: 2000 })
 
   const p = purchases.register({
-    piece_type: 'Media res', gross_weight_kg: 100, total_cost_cents: 900000,
+    supplier: 'Rancho San José', created_by: 1,
     items: [
-      { product_id: filete.id, weight_kg: 20 },
-      { product_id: molida.id, weight_kg: 60 },
+      { product_id: filete.id, quantity: 20.5, unit_cost_cents: 18000 },
+      { product_id: molida.id, quantity: 30, unit_cost_cents: 11000 },
+      { product_id: chorizo.id, quantity: 40 }, // sin costo
     ],
   })
 
-  assert.equal(p.waste_kg, 20)
-  assert.equal(p.items.reduce((s, i) => s + i.cost_cents, 0), 900000)
-  assert.equal(stockOf(filete.id), 20)
-  assert.equal(stockOf(molida.id), 70)
+  assert.equal(p.total_cost_cents, 369000 + 330000)
+  assert.equal(p.gross_weight_kg, 50.5) // las piezas no se suman como kilos
+  assert.equal(p.waste_kg, 0)
+  assert.deepEqual(p.items.map(i => [i.quantity, i.unit]), [[20.5, 'kg'], [30, 'kg'], [40, 'pieza']])
+  assert.deepEqual([stockOf(filete.id), stockOf(molida.id), stockOf(chorizo.id)], [20.5, 40, 40])
 
-  // Filete: 20kg × $300 = 6000; molida 60 × $150 = 9000 → 40% / 60% del costo.
-  assert.equal(products.getById(filete.id).cost_cents, Math.round(360000 / 20))
-  // Molida: promedio de 10kg a $90 con 60kg a $90 (540000/60) = $90.
-  assert.equal(products.getById(molida.id).cost_cents, 9000)
+  assert.equal(products.getById(filete.id).cost_cents, 18000)
+  assert.equal(products.getById(molida.id).cost_cents, 10500) // 10 kg a $90 + 30 kg a $110
+  assert.equal(products.getById(chorizo.id).cost_cents, 2000) // sin costo: conserva el que tenía
 
-  assert.throws(() => purchases.register({
-    piece_type: 'Pera', gross_weight_kg: 10, total_cost_cents: 1000,
-    items: [{ product_id: filete.id, weight_kg: 11 }],
-  }), /más que el peso bruto/)
+  const mov = inventory.getMovements({ product_id: chorizo.id, type: 'entrada' })[0]
+  assert.equal(mov.ref_label, 'Rancho San José')
+  assert.equal(mov.unit_cost_cents, 2000)
 })
 
-test('el rendimiento se aprende de las entradas anteriores del mismo tipo', () => {
-  const a = kg('Diezmillo', 18000)
-  const b = kg('Molida', 14500)
-  purchases.register({ piece_type: 'Media res', gross_weight_kg: 100, total_cost_cents: 1,
-    items: [{ product_id: a.id, weight_kg: 30 }, { product_id: b.id, weight_kg: 50 }] })
-  purchases.register({ piece_type: 'Media res', gross_weight_kg: 100, total_cost_cents: 1,
-    items: [{ product_id: a.id, weight_kg: 40 }, { product_id: b.id, weight_kg: 50 }] })
+test('una entrada con un renglón inválido no guarda nada', () => {
+  const filete = kg('Filete', 30000)
+  const chorizo = products.create({ name: 'Chorizo', category: 'Cerdo', unit: 'pieza', price_cents: 3800 })
+  const bad = (item, msg) => assert.throws(
+    () => purchases.register({ items: [{ product_id: filete.id, quantity: 5 }, item] }), msg)
 
-  const y = inventory.suggestYield('Media res')
-  assert.equal(y.samples, 2)
-  const pct = Object.fromEntries(y.items.map(i => [i.product_id, i.pct]))
-  assert.equal(pct[a.id], 0.35)
-  assert.equal(pct[b.id], 0.5)
-  assert.ok(Math.abs(y.waste_pct - 0.15) < 1e-9)
-  assert.equal(inventory.suggestYield('Pistola').samples, 0)
+  bad({ product_id: chorizo.id, quantity: 1.5 }, /piezas completas/)
+  bad({ product_id: chorizo.id, quantity: 0 }, /cuánto entró de Chorizo/)
+  bad({ product_id: chorizo.id, quantity: 1, unit_cost_cents: -1 }, /costo de Chorizo/)
+  bad({ product_id: 999, quantity: 1 }, /ya no existe/)
+  assert.throws(() => purchases.register({ items: [] }), /al menos un producto/)
+  assert.equal(stockOf(filete.id), 0)
+  assert.equal(purchases.getAll().length, 0)
 })
 
 // ─── Existencias ────────────────────────────────────────────────────
@@ -391,8 +377,7 @@ test('el cierre calcula lo esperado por forma de pago y el faltante/sobrante', (
 test('el reporte del día incluye utilidad por corte con costo de la entrada', () => {
   const p = kg('Arrachera', 30000)
   purchases.register({
-    piece_type: 'Otro', gross_weight_kg: 10, total_cost_cents: 200000,
-    items: [{ product_id: p.id, weight_kg: 10 }],
+    items: [{ product_id: p.id, quantity: 10, unit_cost_cents: 20000 }],
   }) // costo $200/kg
   const s = openCaja()
   sales.register({ cash_session_id: s.id, items: [{ product_id: p.id, quantity: 2 }], payment_method: 'transferencia' })
@@ -406,6 +391,8 @@ test('el reporte del día incluye utilidad por corte con costo de la entrada', (
   assert.equal(r.top_products[0].profit_cents, 20000)
   assert.equal(r.top_products[0].cost_known, true)
   assert.equal(r.purchases.count, 1)
+  assert.equal(r.purchases.kg, 10)
+  assert.equal(r.purchases.cost_cents, 200000)
 })
 
 // ─── Listas de precios y claves ─────────────────────────────────────
@@ -626,7 +613,7 @@ test('servidor de tablas: PIN, cortes, orden y nada fuera de la página de la ta
   const p = kg('Arrachera', 30000, { stock: 5, code: '20' })
   const tabla = stations.create({ name: 'Tabla 1', register_id: 1 })
   const juan = users.create({ name: 'Juan', role: 'carnicero', pin: '5555' })
-  users.create({ name: 'Lupita', role: 'cajero', pin: '7777' })
+  const lupita = users.create({ name: 'Lupita', role: 'cajero', pin: '7777' })
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meetware-tabla-'))
   fs.writeFileSync(path.join(dir, 'tabla.html'), '<h1>tabla</h1>')
@@ -637,7 +624,7 @@ test('servidor de tablas: PIN, cortes, orden y nada fuera de la página de la ta
     const setup = await request(port, 'GET', '/api/tabla/setup')
     assert.deepEqual(setup.body.stations.map(s => s.name), ['Tabla 1'])
     assert.deepEqual(setup.body.stations[0].roles, ['carnicero', 'admin']) // la cajera no despacha en mostrador
-    const lupita = setup.body.users.find(u => u.name === 'Lupita')
+    assert.equal(setup.body.users.some(u => u.name === 'Lupita'), false) // la cajera no usa tablas
     const denied = await request(port, 'POST', '/api/tabla/login', { body: { station_id: tabla.id, user_id: lupita.id, pin: '7777' } })
     assert.equal(denied.status, 401)
     assert.match(denied.body.error, /no tiene permiso/)
@@ -720,16 +707,17 @@ const pedidoOk = (extra = {}) => ({
   contact_address: 'Juárez 12', deliver_at: '2026-11-05 14:30', ...extra,
 })
 
-test('la cajera de pedidos levanta pedidos por web con teléfono y hora; en mostrador no puede', () => {
+test('la secretaria levanta pedidos por web con teléfono y hora; en mostrador no puede', () => {
   const p = kg('Bistec', 20000)
   const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
   const web = stations.create({ name: 'Pedidos web', register_id: pedidos.id })
   const mostrador = stations.create({ name: 'Tabla 1', register_id: 1 })
-  const lupita = users.create({ name: 'Lupita', role: 'cajero', pin: '7777' })
+  const lupita = users.create({ name: 'Lupita', role: 'secretaria', pin: '7777' })
   const juan = users.create({ name: 'Juan', role: 'carnicero', pin: '5555' })
   const items = [{ product_id: p.id, quantity: 1 }]
 
-  assert.deepEqual(stations.allowedRoles(stations.getById(web.id)), ['carnicero', 'cajero', 'admin'])
+  assert.deepEqual(stations.allowedRoles(stations.getById(web.id)), ['carnicero_pedidos', 'secretaria', 'admin'])
+  assert.throws(() => sales.createStationOrder({ station_id: web.id, user_id: juan.id, items, ...pedidoOk() }), /sin permiso/) // el de caja no manda a pedidos
   assert.throws(() => sales.createStationOrder({ station_id: mostrador.id, user_id: lupita.id, items }), /sin permiso/)
   const send = (extra) => sales.createStationOrder({ station_id: web.id, user_id: lupita.id, items, ...pedidoOk(extra) })
   assert.throws(() => send({ contact_phone: '' }), /teléfono/)
@@ -756,7 +744,7 @@ test('preparación: orden de entrega, peso real, cobrados sin cambios, deshacer 
   const bistec = kg('Bistec', 20000, { stock: 20 })
   const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
   const web = stations.create({ name: 'Pedidos web', register_id: pedidos.id })
-  const pedro = users.create({ name: 'Pedro', role: 'carnicero', pin: '6666' })
+  const pedro = users.create({ name: 'Pedro', role: 'carnicero_pedidos', pin: '6666' })
   const make = (deliver_at, quantity = 1) => sales.createStationOrder({
     station_id: web.id, user_id: 1, items: [{ product_id: bistec.id, quantity }], ...pedidoOk({ deliver_at }),
   })
@@ -819,14 +807,14 @@ test('la comanda lleva folio, tipo, hora, cliente y cortes, sin precios', () => 
   assert.match(comandaHtml({ ...o, deliver_at: '2026-11-06 09:05' }, {}, { today: '2026-11-05', tomorrow: '2026-11-06' }), /Mañana 9:05 am/)
 })
 
-test('servidor: la cajera levanta el pedido y el carnicero de preparación lo imprime y lo marca hecho', async () => {
+test('servidor: la secretaria levanta el pedido y el carnicero de preparación lo imprime y lo marca hecho', async () => {
   const p = kg('Costilla', 12000, { stock: 10 })
   const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
   const web = stations.create({ name: 'Pedidos web', register_id: pedidos.id })
   const prep = stations.create({ name: 'Preparación', register_id: pedidos.id, kind: 'preparacion' })
   const mostrador = stations.create({ name: 'Tabla 1', register_id: 1 })
-  const lupita = users.create({ name: 'Lupita', role: 'cajero', pin: '7777' })
-  const pedro = users.create({ name: 'Pedro', role: 'carnicero', pin: '6666' })
+  const lupita = users.create({ name: 'Lupita', role: 'secretaria', pin: '7777' })
+  const pedro = users.create({ name: 'Pedro', role: 'carnicero_pedidos', pin: '6666' })
 
   const printed = []
   const srv = createTablaServer({ staticDir: null, printComanda: async (id) => { printed.push(id); sales.markComandaPrinted(id) } })
@@ -837,7 +825,7 @@ test('servidor: la cajera levanta el pedido y el carnicero de preparación lo im
     const setup = await request(port, 'GET', '/api/tabla/setup')
     const prepInfo = setup.body.stations.find(s => s.id === prep.id)
     assert.equal(prepInfo.kind, 'preparacion')
-    assert.deepEqual(prepInfo.roles, ['carnicero', 'admin'])
+    assert.deepEqual(prepInfo.roles, ['carnicero_pedidos', 'admin'])
 
     const cajera = (await login(web, lupita, '7777')).body.token
     assert.ok(cajera)
@@ -881,10 +869,327 @@ test('servidor: la cajera levanta el pedido y el carnicero de preparación lo im
     assert.equal(sales.getQueue(pedidos.id)[0].prep_status, 'listo')
 
     // Un pedido de otra caja no se toca desde esta tabla.
-    const other = sales.createStationOrder({ station_id: mostrador.id, user_id: pedro.id, items: [{ product_id: p.id, quantity: 1 }] })
+    const other = sales.createStationOrder({ station_id: mostrador.id, user_id: 1, items: [{ product_id: p.id, quantity: 1 }] })
     const foreign = await request(port, 'POST', '/api/tabla/prep/ready', { token: carnicero, body: { id: other.id } })
     assert.equal(foreign.status, 403)
   } finally {
     await srv.close()
   }
+})
+
+// ─── Puestos y acceso ───────────────────────────────────────────────
+
+test('cada puesto abre solo lo suyo y lo que no está permitido es del dueño', () => {
+  const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
+  stations.create({ name: 'Tabla caja', register_id: 1 })
+  stations.create({ name: 'Tabla pedidos', register_id: pedidos.id })
+  stations.create({ name: 'Preparación', register_id: pedidos.id, kind: 'preparacion' })
+  const mk = (name, role, pin) => users.create({ name, role, pin })
+  const rosa = mk('Rosa', 'cajero', '1111')
+  const lupita = mk('Lupita', 'secretaria', '2222')
+  const juan = mk('Juan', 'carnicero', '3333')
+  const pedro = mk('Pedro', 'carnicero_pedidos', '4444')
+  const dueno = users.getActive().find(u => u.role === 'admin')
+
+  const names = (u) => {
+    const p = access.places(u)
+    return [p.office, p.registers.map(r => r.name), p.stations.map(s => s.name)]
+  }
+  assert.deepEqual(names(rosa), [false, ['Caja 1'], []])
+  assert.deepEqual(names(lupita), [false, ['Pedidos'], ['Tabla pedidos']])
+  assert.deepEqual(names(juan), [false, [], ['Tabla caja']])
+  assert.deepEqual(names(pedro), [false, [], ['Preparación', 'Tabla pedidos']])
+  assert.deepEqual(names(dueno), [true, ['Caja 1', 'Pedidos'], ['Preparación', 'Tabla caja', 'Tabla pedidos']])
+
+  access.check('auth:users', null)
+  assert.throws(() => access.check('sale:register', null), /Entra con tu PIN/)
+  access.check('sale:register', rosa)
+  access.check('cash:close', lupita)
+  assert.throws(() => access.check('sale:register', juan), /no tiene permiso/)
+  for (const channel of ['inventory:adjust', 'inventory:waste', 'purchase:register', 'reports:daily', 'settings:backup', 'auth:unlockAdmin', 'users:getAll', 'algo:nuevo']) {
+    assert.throws(() => access.check(channel, rosa), /no tiene permiso/, channel)
+    access.check(channel, dueno)
+  }
+
+  assert.throws(() => cash.open({ register_id: pedidos.id, user_id: rosa.id, pin: '1111' }), /no puede abrir/)
+  assert.throws(() => cash.open({ register_id: 1, user_id: lupita.id, pin: '2222' }), /no puede abrir/)
+  assert.throws(() => cash.open({ register_id: 1, user_id: pedro.id, pin: '4444' }), /carnicero/)
+  assert.throws(() => cash.open({ register_id: 1, user_id: rosa.id, authenticated: true }), /PIN incorrecto/) // la pantalla no lo puede mandar
+  assert.equal(cash.open({ register_id: 1, user_id: rosa.id }, { authenticated: true }).user_name, 'Rosa')
+})
+
+test('solo quien abrió la caja (o el dueño) la usa, la cierra y cancela sus ventas', () => {
+  const p = kg('Bistec', 20000, { stock: 10 })
+  const rosa = users.create({ name: 'Rosa', role: 'cajero', pin: '1111' })
+  const ana = users.create({ name: 'Ana', role: 'cajero', pin: '2222' })
+  const dueno = { id: 1, role: 'admin' }
+  const pedidos = registers.create({ name: 'Pedidos', kind: 'pedidos' })
+  const s = cash.open({ register_id: 1, user_id: rosa.id, pin: '1111' })
+
+  access.requireOwnSession(rosa, s.id)
+  access.requireOwnSession(dueno, s.id)
+  assert.throws(() => access.requireOwnSession(ana, s.id), /otra persona/)
+  assert.throws(() => access.requireOwnSession(rosa, undefined), /otra persona/)
+  assert.equal(access.places(ana).registers[0].available, false)
+  assert.equal(access.places(rosa).registers[0].available, true)
+
+  const items = [{ product_id: p.id, quantity: 1 }]
+  const sale = sales.register({ cash_session_id: s.id, items, payment_method: 'tarjeta' })
+  access.requireSale(rosa, sale.id)
+  assert.throws(() => access.requireSale(ana, sale.id), /otra persona/)
+
+  const web = stations.create({ name: 'Tabla pedidos', register_id: pedidos.id })
+  const order = sales.createStationOrder({ station_id: web.id, user_id: 1, items, ...pedidoOk() })
+  assert.throws(() => access.requireSale(rosa, order.id), /otra caja/)
+
+  assert.equal(cash.getAll({ user_id: ana.id }).length, 0)
+  assert.equal(cash.getAll({ user_id: rosa.id }).length, 1)
+})
+
+test('entrar con PIN: se bloquea tras 5 errores y aplica los cambios del dueño al momento', () => {
+  const rosa = users.create({ name: 'Rosa', role: 'cajero', pin: '1111' })
+  let clock = 1
+  const logins = new Logins({ now: () => clock })
+  assert.equal(logins.current('v1'), null)
+  assert.equal(logins.login('v1', rosa.id, '1111').name, 'Rosa')
+  assert.equal(logins.current('v1').role, 'cajero')
+  assert.equal(logins.current('v2'), null)
+
+  for (let i = 0; i < 5; i++) assert.throws(() => logins.login('v2', rosa.id, '0000'), /PIN incorrecto/)
+  assert.throws(() => logins.login('v2', rosa.id, '1111'), /Espera un minuto/)
+  clock += 60001
+  assert.throws(() => logins.login('v2', rosa.id, '0000'), /PIN incorrecto/) // vuelve a tener 5 intentos
+  assert.equal(logins.login('v2', rosa.id, '1111').name, 'Rosa')
+
+  users.update(rosa.id, { role: 'secretaria' })
+  assert.equal(logins.current('v1').role, 'secretaria')
+  users.update(rosa.id, { active: false })
+  assert.equal(logins.current('v1'), null)
+  assert.equal(users.getActive().some(u => u.pin_hash !== undefined || u.name === 'Rosa'), false)
+})
+
+test('PIN de 4 a 6 para empleados y de 6 a 8 para el dueño; siempre queda un dueño', () => {
+  assert.throws(() => users.create({ name: 'A', role: 'cajero', pin: '123' }), /4 a 6/)
+  assert.throws(() => users.create({ name: 'A', role: 'cajero', pin: '1234567' }), /4 a 6/)
+  assert.throws(() => users.create({ name: 'A', role: 'admin', pin: '1234' }), /dueño .*6 a 8/)
+  assert.throws(() => users.create({ name: 'A', role: 'toString', pin: '1234' }), /Puesto inválido/)
+  assert.throws(() => users.changePin(1, '4321'), /6 a 8/)
+  users.changePin(1, '987654')
+  assert.throws(() => users.update(1, { role: 'cajero' }), /al menos un administrador/)
+
+  const rosa = users.create({ name: 'Rosa', role: 'cajero', pin: '1111' })
+  assert.throws(() => users.update(rosa.id, { role: 'admin' }), /crea un usuario nuevo/)
+  cash.open({ register_id: 1, user_id: rosa.id, pin: '1111' })
+  assert.throws(() => users.update(rosa.id, { role: 'secretaria' }), /caja abierta/)
+})
+
+test('abrir la tabla desde la app respeta el puesto y la sesión termina si se desactiva a la persona', async () => {
+  const tabla = stations.create({ name: 'Tabla 1', register_id: 1 })
+  const juan = users.create({ name: 'Juan', role: 'carnicero', pin: '3333' })
+  const pedro = users.create({ name: 'Pedro', role: 'carnicero_pedidos', pin: '4444' })
+  const srv = createTablaServer({ staticDir: null })
+  const port = await srv.listen(0, '127.0.0.1')
+  try {
+    assert.throws(() => srv.openFor(pedro, tabla.id), /no usa esa tabla/)
+    const token = srv.openFor(juan, tabla.id)
+    assert.equal((await request(port, 'GET', '/api/tabla/me', { token })).body.user.name, 'Juan')
+    users.update(juan.id, { active: false })
+    assert.equal((await request(port, 'GET', '/api/tabla/me', { token })).status, 401)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('la migración 008 pasa a pedidos a quien ya trabajaba con pedidos y conserva PIN y ventas', () => {
+  initDB(':memory:')
+  const db = getDB()
+  const dir = path.join(__dirname, '../electron/db/migrations')
+  db.exec('CREATE TABLE _migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL UNIQUE, applied_at TEXT)')
+  for (const f of fs.readdirSync(dir).filter(f => f < '008').sort()) {
+    db.exec(fs.readFileSync(path.join(dir, f), 'utf8'))
+    db.prepare('INSERT INTO _migrations (filename) VALUES (?)').run(f)
+  }
+  db.exec(`
+    INSERT INTO users (id, name, role, pin_hash, active) VALUES
+      (11, 'Rosa', 'cajero', 'h1', 1), (12, 'Lupita', 'cajero', 'h2', 1), (13, 'Juan', 'carnicero', 'h3', 1), (14, 'Pedro', 'carnicero', 'h4', 0);
+    INSERT INTO registers (id, name, kind) VALUES (50, 'Pedidos', 'pedidos');
+    INSERT INTO cash_sessions (id, register_id, user_id, opening_amount_cents) VALUES (1, 1, 11, 0), (2, 50, 12, 0);
+    INSERT INTO sales (id, register_id, cash_session_id, user_id, folio, total_cents, ready_by) VALUES (1, 50, 2, 12, 'V-1', 100, 14);
+  `)
+  silence(runMigrations)
+  const roles = Object.fromEntries(db.prepare('SELECT name, role FROM users WHERE id > 10').all().map(u => [u.name, u.role]))
+  assert.deepEqual(roles, { Rosa: 'cajero', Lupita: 'secretaria', Juan: 'carnicero', Pedro: 'carnicero_pedidos' })
+  assert.deepEqual(db.prepare('SELECT pin_hash, active FROM users WHERE id = 14').get(), { pin_hash: 'h4', active: 0 })
+  assert.equal(sales.getById(1).user_name, 'Lupita')
+  assert.equal(db.pragma('foreign_key_check').length, 0)
+})
+
+// ─── Sucursales ─────────────────────────────────────────────────────
+
+const branchSync = require('../electron/services/branchSync')
+const settingsService = require('../electron/services/settingsService')
+const Database = require('better-sqlite3')
+const { pathToFileURL } = require('url')
+const { webcrypto } = require('crypto')
+const { d1, createRelayServer } = require('../scripts/relay-local')
+
+const ADMIN_KEY = 'clave-admin-de-prueba-0123456789'
+const loadRelay = () => import(pathToFileURL(path.join(__dirname, '../relay/src/core.js')).href)
+const fakeD1 = () => d1(new Database(':memory:'))
+
+// El relevo servido en un puerto local, como lo serviría Cloudflare.
+async function startRelay(env) {
+  const srv = await createRelayServer(env)
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve))
+  return { url: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise(resolve => srv.close(resolve)) }
+}
+
+test('la foto de la sucursal trae ventas del día por forma de pago, cierres con diferencia y alertas', () => {
+  const p = kg('Diezmillo', 20000, { stock: 10 })
+  const c = kg('Costilla', 15000, { stock: 1 })
+  const s = openCaja(1, 50000)
+  sales.register({ cash_session_id: s.id, items: [{ product_id: p.id, quantity: 1 }], payment_method: 'efectivo', paid_cents: 20000 })
+  sales.register({ cash_session_id: s.id, items: [{ product_id: c.id, quantity: 1 }], payment_method: 'tarjeta' })
+  cash.close({ session_id: s.id, declared: { efectivo: 69000, tarjeta: 15000 } }) // faltan $10 de efectivo
+
+  const caja2 = registers.create({ name: 'Caja 2' })
+  const s2 = openCaja(caja2.id, 0)
+  sales.register({ cash_session_id: s2.id, items: [{ product_id: p.id, quantity: 0.5 }], payment_method: 'efectivo', paid_cents: 10000 })
+
+  const snap = branchSync.buildSnapshot()
+  assert.equal(snap.version, 1)
+  assert.equal(snap.today, localDate())
+  assert.match(snap.generated_at, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+
+  const day = snap.days.find(d => d.date === localDate())
+  assert.equal(day.total_cents, 45000)
+  assert.equal(day.sales_count, 3)
+  assert.deepEqual(day.by_payment, { efectivo: 30000, tarjeta: 15000, transferencia: 0, credito: 0 })
+  assert.equal(day.total_cents, reports.daily().total_cents) // cuadra con el reporte del día
+
+  assert.equal(snap.closings.length, 1)
+  assert.equal(snap.closings[0].total_sales_cents, 35000)
+  assert.equal(snap.closings[0].tickets_count, 2)
+  assert.equal(snap.closings[0].difference.efectivo, -1000)
+  assert.equal(snap.closings[0].difference_total, -1000)
+
+  assert.equal(snap.open_registers.length, 1)
+  assert.equal(snap.open_registers[0].register_name, 'Caja 2')
+  assert.equal(snap.open_registers[0].total_sales_cents, 10000)
+
+  const costilla = snap.stock.find(x => x.name === 'Costilla')
+  assert.equal(costilla.status, 'agotado')
+  assert.equal(costilla.alert, true)
+  assert.equal(snap.stock.find(x => x.name === 'Diezmillo').stock, 8.5)
+  assert.ok(snap.alerts_count >= 1)
+})
+
+test('relevo: solo la matriz da de alta sucursales y cada sucursal sube solo su foto', async () => {
+  const { handle } = await loadRelay()
+  let clock = '2026-11-28T16:00:00.000Z'
+  const env = { DB: fakeD1(), ADMIN_KEY }
+  const call = (method, p, { key, body, raw } = {}) => handle({
+    method, path: p, headers: key ? { authorization: `Bearer ${key}` } : {},
+    bodyText: raw ?? (body ? JSON.stringify(body) : ''),
+  }, env, { crypto: webcrypto, now: () => clock })
+  const snap = (extra = {}) => ({
+    version: 1, generated_at: '2026-11-28 10:00:00', today: '2026-11-28', days: [], closings: [], stock: [], ...extra,
+  })
+
+  assert.equal((await call('GET', '/v1/health')).status, 200)
+  assert.equal((await call('POST', '/v1/branches', { body: { name: 'Centro' } })).status, 401)
+  assert.equal((await call('POST', '/v1/branches', { key: 'otra-clave-cualquiera-000000000', body: { name: 'Centro' } })).status, 401)
+  const created = await call('POST', '/v1/branches', { key: ADMIN_KEY, body: { name: 'Centro' } })
+  assert.equal(created.status, 201)
+  assert.match(created.body.key, /^mws_[a-f0-9]{40}$/)
+  assert.equal((await call('POST', '/v1/branches', { key: ADMIN_KEY, body: { name: 'centro' } })).status, 409)
+  assert.equal((await call('POST', '/v1/branches', { key: ADMIN_KEY, body: { name: '  ' } })).status, 400)
+  const key = created.body.key
+
+  assert.equal((await call('GET', '/v1/me', { key })).body.name, 'Centro')
+  assert.equal((await call('GET', '/v1/branches', { key })).status, 401) // una sucursal no ve a las demás
+  const up = await call('PUT', '/v1/snapshot', { key, body: snap({ days: [{ date: '2026-11-28', total_cents: 45000 }] }) })
+  assert.equal(up.status, 200)
+  assert.equal(up.body.received_at, clock)
+  assert.equal((await call('PUT', '/v1/snapshot', { key, body: snap({ version: 2 }) })).status, 400)
+  assert.equal((await call('PUT', '/v1/snapshot', { key, body: { version: 1 } })).status, 400)
+  assert.equal((await call('PUT', '/v1/snapshot', { key, raw: 'x'.repeat(600 * 1024) })).status, 413)
+  assert.equal((await call('PUT', '/v1/snapshot', { body: snap() })).status, 401)
+
+  clock = '2026-11-28T16:05:00.000Z'
+  const list = await call('GET', '/v1/branches', { key: ADMIN_KEY })
+  assert.equal(list.body.server_now, clock)
+  assert.equal(list.body.branches[0].received_at, '2026-11-28T16:00:00.000Z')
+  assert.equal(list.body.branches[0].snapshot.days[0].total_cents, 45000)
+  assert.equal(list.body.branches[0].key_hash, undefined)
+
+  // Clave nueva: la anterior deja de servir.
+  const id = created.body.id
+  const rotated = await call('POST', `/v1/branches/${id}/key`, { key: ADMIN_KEY })
+  assert.notEqual(rotated.body.key, key)
+  assert.equal((await call('GET', '/v1/me', { key })).status, 401)
+  assert.equal((await call('GET', '/v1/me', { key: rotated.body.key })).status, 200)
+
+  assert.equal((await call('DELETE', `/v1/branches/${id}`, { key: ADMIN_KEY })).status, 200)
+  assert.deepEqual((await call('GET', '/v1/branches', { key: ADMIN_KEY })).body.branches, [])
+  assert.equal((await call('DELETE', `/v1/branches/${id}`, { key: ADMIN_KEY })).status, 404)
+  assert.equal((await call('GET', '/v1/otra-cosa')).status, 404)
+
+  const weak = await handle({ method: 'GET', path: '/v1/branches', headers: { authorization: 'Bearer corta' }, bodyText: '' },
+    { DB: env.DB, ADMIN_KEY: 'corta' }, { crypto: webcrypto })
+  assert.equal(weak.status, 500)
+  assert.match(weak.body.error, /ADMIN_KEY/)
+})
+
+test('la sucursal manda su foto al relevo por HTTP y la matriz la lee; las claves no llegan a la pantalla', async () => {
+  const relay = await startRelay({ DB: fakeD1(), ADMIN_KEY })
+  try {
+    assert.throws(() => branchSync.configure({ url: 'http://ejemplo.com' }), /https/)
+    await assert.rejects(branchSync.push(), /Falta la dirección/)
+    await assert.rejects(branchSync.listBranches(), /Falta la dirección/)
+
+    branchSync.configure({ url: relay.url + '/', admin_key: ADMIN_KEY })
+    assert.equal(branchSync.getStatus().url, relay.url)
+    const created = await branchSync.createBranch('Centro')
+    assert.throws(() => branchSync.configure({ branch_key: 'clave-mal' }), /mws_/)
+    // Clave pegada en el campo equivocado: el mensaje dice dónde va.
+    assert.throws(() => branchSync.configure({ branch_key: ADMIN_KEY }), /Matriz: ver las sucursales/)
+    assert.throws(() => branchSync.configure({ admin_key: created.key }), /Clave de esta sucursal/)
+    assert.throws(() => branchSync.configure({ branch_key: created.key.slice(0, 20) }), /incompleta/)
+    branchSync.configure({ branch_key: created.key })
+    assert.equal((await branchSync.testBranch()).name, 'Centro')
+
+    const p = kg('Arrachera', 30000, { stock: 5 })
+    const s = openCaja()
+    sales.register({ cash_session_id: s.id, items: [{ product_id: p.id, quantity: 0.5 }], payment_method: 'efectivo', paid_cents: 15000 })
+
+    const sent = await branchSync.push()
+    assert.equal(sent.ok, true)
+    assert.equal(branchSync.getStatus().last_ok_at, sent.generated_at)
+    assert.equal(branchSync.getStatus().last_error, null)
+
+    const { branches } = await branchSync.listBranches()
+    assert.equal(branches.length, 1)
+    assert.equal(branches[0].name, 'Centro')
+    assert.equal(branches[0].snapshot.days.find(d => d.date === localDate()).total_cents, 15000)
+
+    const pub = settingsService.publicGet()
+    assert.equal(pub.sync_branch_key, undefined)
+    assert.equal(pub.sync_admin_key, undefined)
+    assert.equal(pub.sync_sends, '1')
+    assert.equal(pub.sync_views, '1')
+    settingsService.save({ ...pub, sync_admin_key: '', business_name: 'Carnicería Centro' }) // la pantalla no puede borrar claves
+    assert.equal(branchSync.getStatus().views, true)
+    assert.equal(settingsService.get().business_name, 'Carnicería Centro')
+    assert.throws(() => settingsService.savePrivate({ business_name: 'x' }), /sync_/)
+
+    // Con la clave dada de baja, el error se guarda para mostrarlo en Configuración.
+    await branchSync.rotateKey(created.id)
+    await assert.rejects(branchSync.push(), /incorrecta/)
+    assert.match(branchSync.getStatus().last_error, /incorrecta/)
+    await assert.rejects(branchSync.rotateKey('../../x'), /no válida/)
+  } finally {
+    await relay.close()
+  }
+  await assert.rejects(branchSync.push(), /No se pudo conectar/)
 })

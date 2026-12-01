@@ -1,7 +1,7 @@
 /**
  * Prueba de punta a punta sobre la app real de Electron (build de dist/) con una BD temporal.
  * Recorre: apertura de caja → venta en efectivo → orden con referencia → cobro de la orden →
- * inventario (entrada con distribución automática) → cierre de caja → reportes.
+ * inventario (entrada capturada a mano) → cierre de caja → reportes.
  *
  *   npm run test:e2e
  *
@@ -42,12 +42,21 @@ async function main() {
   const errors = []
   page.on('console', m => m.type() === 'error' && errors.push(m.text()))
   page.on('pageerror', e => errors.push(e.message))
-  await page.waitForSelector('text=Apertura de caja')
+  const enter = async (name, pin, place) => {
+    await page.click(`[data-person="${name}"]`)
+    await page.keyboard.type(pin)
+    await page.keyboard.press('Enter')
+    if (place) await page.click(`[data-place="${place}"]`)
+  }
+  await page.waitForSelector('text=¿Quién eres?')
+  const noLogin = await page.evaluate(() => window.electronAPI.getSales({}).then(() => 'permitido', e => e.message))
+  check(/Entra con tu PIN/.test(noLogin), 'sin entrar con PIN no se puede consultar nada')
 
-  // ─── Datos de catálogo y una entrada previa (para tener rendimiento aprendido) ───
+  // ─── Datos de catálogo y una entrada previa ───
   await page.evaluate(async () => {
     const api = window.electronAPI
-    await api.unlockAdmin('1234') // dar de alta cortes y precios es solo de administrador
+    const [dueno] = await api.getLoginUsers()
+    await api.login(dueno.id, '1234') // dar de alta cortes y precios es solo del dueño
     const mk =(name, price, unit = 'kg', category = 'Res') => api.createProduct({ name, category, unit, price_cents: price * 100 })
     const diezmillo = await mk('Diezmillo', 180)
     const molida = await mk('Molida especial', 145)
@@ -56,24 +65,38 @@ async function main() {
     await mk('Chorizo', 35, 'pieza', 'Cerdo')
     await api.createCustomer({ name: 'Taquería El Güero', credit_limit_cents: 500000 })
     await api.registerPurchase({
-      piece_type: 'Media res', gross_weight_kg: 100, total_cost_cents: 900000, supplier: 'Rancho San José',
+      supplier: 'Rancho San José',
       items: [
-        { product_id: diezmillo.id, weight_kg: 20 },
-        { product_id: molida.id, weight_kg: 40 },
-        { product_id: costilla.id, weight_kg: 25 },
+        { product_id: diezmillo.id, quantity: 20, unit_cost_cents: 12000 },
+        { product_id: molida.id, quantity: 40, unit_cost_cents: 9000 },
+        { product_id: costilla.id, quantity: 25, unit_cost_cents: 8000 },
       ],
     })
   })
 
   // ─── Apertura de caja ───
   console.log('Apertura de caja')
+  await page.evaluate(() => window.electronAPI.logout())
   await page.reload()
-  await page.waitForSelector('text=Cajas habilitadas')
+  await page.waitForSelector('text=¿Quién eres?')
+  const fullWidth = (target) => target.evaluate(() => document.querySelector('#root > *').getBoundingClientRect().width >= window.innerWidth - 1)
+  check(await fullWidth(page), 'la entrada ocupa todo el ancho')
+  await shot(page, 'quien-eres')
+  await page.click('[data-person="Admin"]')
+  await page.keyboard.type('0000')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('text=PIN incorrecto')
+  await shot(page, 'pin')
+  await page.keyboard.press('Escape')
+  await enter('Admin', '1234')
+  await page.waitForSelector('text=¿Qué vas a abrir?')
+  await shot(page, 'que-abrir')
+  await page.click('[data-place="Caja 1"]')
+  await page.waitForSelector('text=Apertura de caja')
   // El reloj de pantalla debe coincidir con el del sistema operativo (Electron 22 se adelanta en México).
   const hh = String(new Date().getHours()).padStart(2, '0')
   const clock = await page.textContent('[data-clock]')
   check(clock.includes(`${hh}:`), `reloj de apertura en hora del sistema (${clock})`)
-  await page.fill('input[placeholder="••••"]', '1234')
   await page.fill('input[placeholder="0.00"]', '500')
   await shot(page, 'apertura')
   await page.click('button:has-text("Abrir caja")')
@@ -141,11 +164,15 @@ async function main() {
 
   await page.click('button:has-text("Entradas")')
   await page.click('button:has-text("Nueva entrada")')
-  await page.fill('input[placeholder="0.00"] >> nth=0', '110')
-  await page.waitForSelector('text=Rendimiento aprendido')
-  await page.click('button:has-text("automáticamente")')
-  await shot(page, 'entrada-distribucion-automatica')
-  await page.keyboard.press('Escape')
+  await page.selectOption('select[aria-label="Producto"]', { label: 'Arrachera' })
+  await page.fill('input[aria-label="Cuánto llegó"]', '12.5')
+  await page.fill('input[aria-label="Costo por kilo o pieza"]', '150')
+  check(await page.isVisible('text=$1,875.00'), 'entrada a mano: 12.5 kg × $150 = $1,875.00')
+  await shot(page, 'entrada-a-mano')
+  await page.click('button:has-text("Registrar entrada")')
+  await page.waitForSelector('text=Nueva entrada de mercancía', { state: 'detached' })
+  const arrachera = (await page.evaluate(() => window.electronAPI.getStock())).find(p => p.name === 'Arrachera')
+  check(arrachera.stock === 12.5 && arrachera.cost_cents === 15000, 'arrachera: 12.5 kg y costo de $150')
 
   await page.click('button:has-text("Movimientos")')
   await page.waitForSelector('text=Quedó')
@@ -211,7 +238,6 @@ async function main() {
 
     await page.click('nav >> text=Caja')
     await page.waitForSelector('text=Apertura de caja')
-    await page.fill('input[placeholder="••••"]', '1234')
     await page.click('button:has-text("Abrir caja")')
     await page.waitForSelector('text=Nueva venta')
     await page.selectOption('#price-list', String(list.id))
@@ -241,6 +267,7 @@ async function main() {
     const api = window.electronAPI
     await api.unlockAdmin('1234')
     await api.createUser({ name: 'Juan', role: 'carnicero', pin: '5555' })
+    await api.createUser({ name: 'Rosa', role: 'cajero', pin: '1111' })
     await api.createStation({ name: 'Tabla 1', register_id: 1 })
   })
   const [tablaPage] = await Promise.all([
@@ -248,9 +275,9 @@ async function main() {
     page.evaluate(() => window.electronAPI.openTablaWindow()),
   ])
   tablaPage.on('pageerror', e => errors.push('tabla: ' + e.message))
-  await tablaPage.waitForSelector('text=¿En qué tabla estás?')
-  await tablaPage.click('button:has-text("Tabla 1")')
-  await tablaPage.click('button:has-text("Juan")')
+  await tablaPage.waitForSelector('text=¿Quién eres?')
+  check(await fullWidth(tablaPage), 'la entrada de las tablas ocupa todo el ancho')
+  await tablaPage.click('button:has-text("Juan")') // solo tiene una tabla: pasa directo al PIN
   for (const d of '5555') await tablaPage.click(`button:text-is("${d}")`)
   await tablaPage.click('button:has-text("Entrar")')
   await tablaPage.waitForSelector('text=Orden para Caja 1')
@@ -264,11 +291,12 @@ async function main() {
   const fromTabla = await page.evaluate(async () => (await window.electronAPI.getOrderQueue(1))[0])
   check(fromTabla && fromTabla.prepared_by_name === 'Juan' && fromTabla.total_cents === 14500, 'orden de la tabla llega a la cola de Caja 1')
 
-  await page.click('nav >> text=Caja')
-  if (await page.isVisible('text=Apertura de caja')) {
-    await page.fill('input[placeholder="••••"]', '1234')
-    await page.click('button:has-text("Abrir caja")')
-  }
+  // ─── Rosa (cajera) entra, elige su caja y no ve lo del dueño ───
+  console.log('Puestos')
+  await page.click('button:text-is("Salir")')
+  await enter('Rosa', '1111', 'Caja 1')
+  await page.waitForSelector('text=Apertura de caja')
+  await page.click('button:has-text("Abrir caja")')
   await page.waitForSelector('text=Por cobrar (1)')
   await shot(page, 'caja-por-cobrar')
   await page.click(`button:has-text("${fromTabla.folio.slice(-3)}")`)
@@ -280,15 +308,44 @@ async function main() {
   const paid = await page.evaluate(id => window.electronAPI.getSale(id), fromTabla.id)
   check(paid.status === 'completed' && paid.prepared_by_name === 'Juan', 'la cajera cobró la orden despachada por Juan')
 
-  // ─── Sin administrador no se cambian precios ───
-  await page.evaluate(() => window.electronAPI.lockAdmin())
+  const menu = await page.innerText('nav')
+  check(!/Inventario|Reportes|Catálogo|Configuración/.test(menu), 'la cajera no ve inventario, reportes, catálogo ni configuración')
   const denied = await page.evaluate(async () => {
-    try { await window.electronAPI.updateProduct(1, { price_cents: 1 }); return 'permitido' } catch (e) { return e.message }
+    const api = window.electronAPI
+    const tries = {
+      precio: () => api.updateProduct(1, { price_cents: 1 }), conteo: () => api.adjustStock({ product_id: 1, counted: 0 }),
+      merma: () => api.registerWaste({ product_id: 1, quantity: 1, reason: 'x' }), entrada: () => api.registerPurchase({ items: [] }),
+      desbloquear: () => api.unlockAdmin('1234'), reporte: () => api.getDailyReport(), usuarios: () => api.getUsers(),
+    }
+    const open = []
+    for (const [name, fn] of Object.entries(tries)) {
+      try { await fn(); open.push(name) } catch (e) { if (!/no tiene permiso/.test(e.message)) open.push(`${name}: ${e.message}`) }
+    }
+    const stock = await api.getStock()
+    if (stock.some(p => 'cost_cents' in p)) open.push('costos')
+    return open
   })
-  check(/Solo el administrador/.test(denied), 'cambiar precio sin PIN de admin se rechaza')
-  await page.click('nav >> text=Configuración')
-  await page.waitForSelector('text=Solo administrador')
-  await shot(page, 'config-bloqueada')
+  check(denied.length === 0, `el sistema rechaza lo que no es de la cajera${denied.length ? ': ' + denied.join(', ') : ''}`)
+  await shot(page, 'cajera')
+
+  // ─── Juan (carnicero de caja) entra a su tabla dentro de la app ───
+  await page.click('button:text-is("Salir")')
+  await enter('Juan', '5555')
+  const frame = page.frameLocator('iframe[title="Tabla"]')
+  await frame.locator('button:has-text("Molida especial")').click()
+  await frame.locator('button:text-is("2")').click()
+  await frame.locator('button:has-text("Agregar")').click()
+  const inner = page.frames().find(f => f.url().includes('/tabla.html'))
+  check(await fullWidth(page) && await fullWidth(inner), 'la tabla ocupa toda la ventana')
+  await shot(page, 'tabla-en-la-app')
+  await frame.locator('button:has-text("Mandar a Caja 1")').click()
+  await frame.locator('text=Orden enviada a Caja 1').waitFor()
+  const butcher = await page.evaluate(() => window.electronAPI.getSales({}).then(() => 'permitido', e => e.message))
+  check(/no tiene permiso/.test(butcher), 'el carnicero manda órdenes a la caja y no puede ver ventas')
+  await page.reload()
+  await frame.locator('button:text-is("Salir")').click()
+  await page.waitForSelector('text=¿Quién eres?')
+  check(true, 'al recargar sigue en su tabla y al salir regresa a la entrada')
 
   check(errors.length === 0, `sin errores en consola${errors.length ? ': ' + errors.join(' | ') : ''}`)
   await app.close()

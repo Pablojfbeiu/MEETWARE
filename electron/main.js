@@ -6,11 +6,18 @@ const { runMigrations } = require('./db/migrate')
 // MEETWARE_LOAD_DIST=1 carga el build de dist/ sin empaquetar (pruebas E2E).
 const isDev = !app.isPackaged && !process.env.MEETWARE_LOAD_DIST
 
+// Pruebas con la caja real abierta: perfil propio (localStorage, caché) para no compartir el suyo.
+if (process.env.MEETWARE_USER_DATA) app.setPath('userData', process.env.MEETWARE_USER_DATA)
+
 let mainWindow = null
 
 // Solo el administrador cambia precios, catálogo y configuración: se desbloquea por ventana con PIN.
-const { AdminSessions } = require('./services/auth')
+const { AdminSessions, Logins } = require('./services/auth')
 const adminSessions = new AdminSessions()
+
+// Quién entró en cada ventana. Las acciones se guardan a su nombre, nunca con el que mande la pantalla.
+const logins = new Logins()
+const me = (event) => logins.current(event.sender.id)
 const admin = (fn) => (event, ...args) => {
   adminSessions.require(event.sender.id)
   return fn(event, ...args)
@@ -101,6 +108,13 @@ function ensureDefaultUser() {
 }
 
 function registerIPC() {
+  const access = require('./services/access')
+  // Toda llamada pasa por los permisos del puesto (services/access.js).
+  const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => {
+    access.check(channel, me(event))
+    return fn(event, ...args)
+  })
+
   const products    = require('./services/products')
   const sales       = require('./services/sales')
   const purchases   = require('./services/purchases')
@@ -112,63 +126,83 @@ function registerIPC() {
   const customers   = require('./services/customers')
   const users       = require('./services/usersService')
   const printer     = require('./services/printer')
+  const branchSync  = require('./services/branchSync')
 
   // Products / Catalog
-  ipcMain.handle('products:getAll',    (_, opts)     => products.getAll(opts))
-  ipcMain.handle('products:create',    admin((_, data)    => products.create(data)))
-  ipcMain.handle('products:update',    admin((_, id, data)=> products.update(id, data)))
-  ipcMain.handle('products:delete',    admin((_, id)      => products.remove(id)))
+  handle('products:getAll',    (e, opts)     => me(e).role === 'admin' ? products.getAll(opts)
+    : products.getAll(opts).map(({ cost_cents, ...p }) => p))
+  handle('products:create',    admin((_, data)    => products.create(data)))
+  handle('products:update',    admin((_, id, data)=> products.update(id, data)))
+  handle('products:delete',    admin((_, id)      => products.remove(id)))
 
   // Sales / Órdenes
-  ipcMain.handle('sale:register',      (_, data)          => sales.register(data))
-  ipcMain.handle('sale:createOrder',   (_, data)          => sales.createOrder(data))
-  ipcMain.handle('sale:updateOrder',   (_, id, data)      => sales.updateOrder(id, data))
-  ipcMain.handle('sale:complete',      (_, id, data)      => sales.complete(id, data))
-  ipcMain.handle('sale:getAll',        (_, filters)       => sales.getAll(filters))
-  ipcMain.handle('sale:getById',       (_, id)            => sales.getById(id))
-  ipcMain.handle('sale:cancel',        (_, id, reason, userId) => sales.cancel(id, reason, userId))
-  ipcMain.handle('sale:countPending',  ()                 => sales.countPending())
+  const inMySession = (e, data) => {
+    const user = me(e)
+    access.requireOwnSession(user, data?.cash_session_id)
+    return { ...data, user_id: user.id }
+  }
+  const mySale = (e, id) => { access.requireSale(me(e), id); return id }
+  handle('sale:register',      (e, data)          => sales.register(inMySession(e, data)))
+  handle('sale:createOrder',   (e, data)          => sales.createOrder(inMySession(e, data)))
+  handle('sale:updateOrder',   (e, id, data)      => sales.updateOrder(mySale(e, id), data))
+  handle('sale:complete',      (e, id, data)      => sales.complete(mySale(e, id), inMySession(e, data)))
+  handle('sale:getAll',        (_, filters)       => sales.getAll(filters))
+  handle('sale:getById',       (_, id)            => sales.getById(id))
+  handle('sale:cancel',        (e, id, reason)     => sales.cancel(mySale(e, id), reason, me(e).id))
+  handle('sale:countPending',  ()                 => sales.countPending())
 
   // Customers / Crédito
-  ipcMain.handle('customers:getAll',    ()           => customers.getAll())
-  ipcMain.handle('customers:create',    (_, data)    => customers.create(data))
-  ipcMain.handle('customers:update',    (_, id, data)=> customers.update(id, data))
-  ipcMain.handle('customers:delete',    (_, id)      => customers.remove(id))
-  ipcMain.handle('customers:addPayment',(_, data)    => customers.addPayment(data))
-  ipcMain.handle('customers:statement', (_, id)      => customers.getStatement(id))
+  handle('customers:getAll',    ()           => customers.getAll())
+  handle('customers:create',    (_, data)    => customers.create(data))
+  handle('customers:update',    (_, id, data)=> customers.update(id, data))
+  handle('customers:delete',    (_, id)      => customers.remove(id))
+  handle('customers:addPayment',(e, data)    => {
+    const user = me(e)
+    access.requireOwnSession(user, data?.cash_session_id)
+    return customers.addPayment({ ...data, created_by: user.id })
+  })
+  handle('customers:statement', (_, id)      => customers.getStatement(id))
 
   // Purchases / Inventory
-  ipcMain.handle('purchase:register',  (_, data)    => purchases.register(data))
-  ipcMain.handle('purchase:getAll',    (_, filters) => purchases.getAll(filters))
+  handle('purchase:register',  (e, data)    => purchases.register({ ...data, created_by: me(e).id }))
+  handle('purchase:getAll',    (_, filters) => purchases.getAll(filters))
 
-  ipcMain.handle('inventory:getStock',     ()           => inventory.getStock())
-  ipcMain.handle('inventory:getAlerts',    ()           => inventory.getAlerts())
-  ipcMain.handle('inventory:getMovements', (_, filters) => inventory.getMovements(filters))
-  ipcMain.handle('inventory:adjust',       (_, data)    => inventory.adjust(data))
-  ipcMain.handle('inventory:waste',        (_, data)    => inventory.registerWaste(data))
-  ipcMain.handle('inventory:suggestYield', (_, type)    => inventory.suggestYield(type))
+  // Los costos son solo del dueño.
+  handle('inventory:getStock',     (e)          => me(e).role === 'admin' ? inventory.getStock()
+    : inventory.getStock().map(({ cost_cents, cost_value_cents, ...p }) => p))
+  handle('inventory:getAlerts',    ()           => inventory.getAlerts())
+  handle('inventory:getMovements', (_, filters) => inventory.getMovements(filters))
+  handle('inventory:adjust',       (e, data)    => inventory.adjust({ ...data, user_id: me(e).id }))
+  handle('inventory:waste',        (e, data)    => inventory.registerWaste({ ...data, user_id: me(e).id }))
 
   // Cajas y sesiones
-  ipcMain.handle('registers:getAll',   ()            => registers.getAll())
-  ipcMain.handle('registers:create',   admin((_, data)     => registers.create(data)))
-  ipcMain.handle('registers:update',   admin((_, id, data) => registers.update(id, data)))
+  handle('registers:getAll',   ()            => registers.getAll())
+  handle('registers:create',   admin((_, data)     => registers.create(data)))
+  handle('registers:update',   admin((_, id, data) => registers.update(id, data)))
 
-  ipcMain.handle('cash:open',          (_, data)    => cash.open(data))
-  ipcMain.handle('cash:close',         (_, data)    => cash.close(data))
-  ipcMain.handle('cash:getActive',     ()           => cash.getActive())
-  ipcMain.handle('cash:getOpen',       ()           => cash.getOpen())
-  ipcMain.handle('cash:getById',       (_, id)      => cash.getById(id))
-  ipcMain.handle('cash:getAll',        (_, filters) => cash.getAll(filters))
-  ipcMain.handle('cash:summary',       (_, id)      => cash.summary(id))
+  handle('cash:open',          (e, data)    => cash.open({ ...data, user_id: me(e).id }, { authenticated: true }))
+  // Al cerrar caja la sucursal manda su foto a la matriz (si está configurado).
+  handle('cash:close',         (e, data)    => {
+    const user = me(e)
+    access.requireOwnSession(user, data?.session_id)
+    const r = cash.close({ ...data, user_id: user.id })
+    branchSync.pushSoon()
+    return r
+  })
+  handle('cash:getActive',     ()           => cash.getActive())
+  handle('cash:getOpen',       (e)          => cash.getOpen().filter(s => me(e).role === 'admin' || s.user_id === me(e).id))
+  handle('cash:getById',       (e, id)      => { access.requireOwnSession(me(e), id); return cash.getById(id) })
+  handle('cash:getAll',        (e, filters) => cash.getAll(me(e).role === 'admin' ? filters : { ...filters, user_id: me(e).id }))
+  handle('cash:summary',       (e, id)      => { access.requireOwnSession(me(e), id); return cash.summary(id) })
 
   // Reports
-  ipcMain.handle('reports:daily',      (_, date)        => reports.daily(date))
-  ipcMain.handle('reports:range',      (_, from, to)    => reports.range(from, to))
+  handle('reports:daily',      (_, date)        => reports.daily(date))
+  handle('reports:range',      (_, from, to)    => reports.range(from, to))
 
   // Settings
-  ipcMain.handle('settings:get',    ()        => settings.get())
-  ipcMain.handle('settings:save',   admin((_, data) => { const r = settings.save(data); restartTablaServer(); return r }))
-  ipcMain.handle('settings:backup', async () => {
+  handle('settings:get',    ()        => settings.publicGet()) // sin claves de sucursales
+  handle('settings:save',   admin((_, data) => { const r = settings.save(data); restartTablaServer(); return r }))
+  handle('settings:backup', async () => {
     const { dialog } = require('electron')
     const { getDB }  = require('./db/database')
     const { localDate } = require('./services/helpers')
@@ -182,22 +216,22 @@ function registerIPC() {
   })
 
   // Users
-  ipcMain.handle('users:getAll',    ()             => users.getAll())
-  ipcMain.handle('users:create',    admin((_, data)      => users.create(data)))
-  ipcMain.handle('users:update',    admin((_, id, data)  => users.update(id, data)))
-  ipcMain.handle('users:changePin', admin((_, id, pin)   => users.changePin(id, pin)))
+  handle('users:getAll',    ()             => users.getAll())
+  handle('users:create',    admin((_, data)      => users.create(data)))
+  handle('users:update',    admin((_, id, data)  => users.update(id, data)))
+  handle('users:changePin', admin((_, id, pin)   => users.changePin(id, pin)))
 
   // Listas de precios
   const priceLists = require('./services/priceLists')
-  ipcMain.handle('priceLists:getAll', (_, opts)     => priceLists.getAll(opts))
-  ipcMain.handle('priceLists:create', admin((_, data)     => priceLists.create(data)))
-  ipcMain.handle('priceLists:update', admin((_, id, data) => priceLists.update(id, data)))
+  handle('priceLists:getAll', (_, opts)     => priceLists.getAll(opts))
+  handle('priceLists:create', admin((_, data)     => priceLists.create(data)))
+  handle('priceLists:update', admin((_, id, data) => priceLists.update(id, data)))
 
   // Importar catálogo de Microsip. La ruta la elige el usuario en el diálogo y se queda
   // en el proceso principal: el renderer no puede pedir leer archivos arbitrarios.
   const microsip = require('./services/microsipImport')
   let microsipFile = null
-  ipcMain.handle('import:pickMicrosip', admin(async () => {
+  handle('import:pickMicrosip', admin(async () => {
     if (process.env.MEETWARE_E2E_IMPORT_FILE) { // solo pruebas E2E (no hay diálogo nativo que manejar)
       microsipFile = process.env.MEETWARE_E2E_IMPORT_FILE
       return { name: path.basename(microsipFile) }
@@ -212,36 +246,67 @@ function registerIPC() {
     microsipFile = filePaths[0]
     return { name: path.basename(microsipFile) }
   }))
-  ipcMain.handle('import:microsipPreview', admin(() => {
+  handle('import:microsipPreview', admin(() => {
     if (!microsipFile) throw new Error('Primero elige el archivo de Microsip')
     return microsip.preview(microsipFile)
   }))
-  ipcMain.handle('import:microsipApply', admin((_, options) => {
+  handle('import:microsipApply', admin((_, options) => {
     if (!microsipFile) throw new Error('Primero elige el archivo de Microsip')
     return microsip.apply(microsipFile, options)
   }))
 
+  // Entrada: persona → PIN → qué va a abrir
+  handle('auth:users',   ()  => users.getActive())
+  handle('auth:current', (e) => me(e))
+  handle('auth:login',   (e, userId, pin) => {
+    const user = logins.login(e.sender.id, userId, pin)
+    adminSessions.lock(e.sender.id)
+    if (user.role === 'admin') adminSessions.grant(e.sender.id, user)
+    return user
+  })
+  handle('auth:logout',  (e) => {
+    logins.logout(e.sender.id)
+    adminSessions.lock(e.sender.id)
+    return null
+  })
+  handle('auth:places',  (e) => access.places(me(e)))
+  handle('auth:openTabla', (e, stationId) => {
+    const url = localTablaUrl()
+    if (!tabla.server || !url) throw new Error(tabla.error || 'Las tablas están apagadas. El dueño las activa en Configuración → Tablas.')
+    return `${url}#t=${tabla.server.openFor(me(e), stationId)}`
+  })
+
   // Administrador: desbloqueo por ventana con PIN (precios, catálogo, configuración)
-  ipcMain.handle('auth:unlockAdmin', (e, pin) => adminSessions.unlock(e.sender.id, pin))
-  ipcMain.handle('auth:lockAdmin',   (e)      => { adminSessions.lock(e.sender.id); return null })
-  ipcMain.handle('auth:adminStatus', (e)      => adminSessions.status(e.sender.id))
+  handle('auth:unlockAdmin', (e, pin) => adminSessions.unlock(e.sender.id, pin))
+  handle('auth:lockAdmin',   (e)      => { adminSessions.lock(e.sender.id); return null })
+  handle('auth:adminStatus', (e)      => adminSessions.status(e.sender.id))
 
   // Tablas de carniceros
   const stations = require('./services/stations')
-  ipcMain.handle('stations:getAll', (_, opts)     => stations.getAll(opts))
-  ipcMain.handle('stations:create', admin((_, data)     => stations.create(data)))
-  ipcMain.handle('stations:update', admin((_, id, data) => stations.update(id, data)))
-  ipcMain.handle('sale:getQueue',   (_, registerId) => sales.getQueue(registerId))
-  ipcMain.handle('tablas:info',     () => tablaInfo())
-  ipcMain.handle('tablas:openWindow', () => openTablaWindow())
+  handle('stations:getAll', (_, opts)     => stations.getAll(opts))
+  handle('stations:create', admin((_, data)     => stations.create(data)))
+  handle('stations:update', admin((_, id, data) => stations.update(id, data)))
+  handle('sale:getQueue',   (_, registerId) => sales.getQueue(registerId))
+  handle('tablas:info',     () => tablaInfo())
+  handle('tablas:openWindow', () => openTablaWindow())
+
+  // Sucursales: esta caja manda su foto al relevo; la matriz ve las de todas (solo admin).
+  handle('sync:status',       ()             => branchSync.getStatus())
+  handle('sync:configure',    admin((_, data) => branchSync.configure(data)))
+  handle('sync:pushNow',      ()             => branchSync.push())
+  handle('sync:testBranch',   admin(()        => branchSync.testBranch()))
+  handle('sync:branches',     admin(()        => branchSync.listBranches()))
+  handle('sync:createBranch', admin((_, name) => branchSync.createBranch(name)))
+  handle('sync:rotateKey',    admin((_, id)   => branchSync.rotateKey(id)))
+  handle('sync:removeBranch', admin((_, id)   => branchSync.removeBranch(id)))
 
   // Hora del sistema operativo (ver helpers.js: el reloj de Electron 22 se adelanta en México)
-  ipcMain.handle('app:now', () => require('./services/helpers').localDateTime())
+  handle('app:now', () => require('./services/helpers').localDateTime())
 
   // Impresión de tickets
-  ipcMain.handle('print:html',      (_, html)  => printer.printHtml(html, { deviceName: settings.get().printer_name }))
-  ipcMain.handle('print:comanda',   (_, id)    => printComanda(id, { allowDialog: true }))
-  ipcMain.handle('print:printers',  ()         => printer.getPrinters(mainWindow))
+  handle('print:html',      (_, html)  => printer.printHtml(html, { deviceName: settings.get().printer_name }))
+  handle('print:comanda',   (_, id)    => printComanda(id, { allowDialog: true }))
+  handle('print:printers',  ()         => printer.getPrinters(mainWindow))
 }
 
 function createWindow() {
@@ -271,6 +336,7 @@ app.whenReady().then(() => {
   setupDB()
   registerIPC()
   restartTablaServer()
+  require('./services/branchSync').startSchedule() // cada 5 min, si esta caja envía a la matriz
   createWindow()
 
   app.on('activate', () => {

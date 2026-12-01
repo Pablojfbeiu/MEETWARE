@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   completeOrder:  (id, data)   => invoke('sale:complete', id, data),
   getSales:       (filters)    => invoke('sale:getAll', filters),
   getSale:        (id)         => invoke('sale:getById', id),
-  cancelSale:     (id, reason, userId) => invoke('sale:cancel', id, reason, userId),
+  cancelSale:     (id, reason) => invoke('sale:cancel', id, reason),
   countPendingOrders: ()       => invoke('sale:countPending'),
 
   // Customers / Crédito
@@ -44,7 +44,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getMovements:     (filters)  => invoke('inventory:getMovements', filters),
   adjustStock:      (data)     => invoke('inventory:adjust', data),
   registerWaste:    (data)     => invoke('inventory:waste', data),
-  suggestYield:     (type)     => invoke('inventory:suggestYield', type),
 
   // Cajas y sesiones
   getRegisters:     ()         => invoke('registers:getAll'),
@@ -75,6 +74,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveSettings:   (data) => invoke('settings:save', data),
   exportBackup:   ()     => invoke('settings:backup'),
 
+  // Sucursales (relevo en internet)
+  getSyncStatus:    ()     => invoke('sync:status'),
+  configureSync:    (data) => invoke('sync:configure', data),
+  pushSyncNow:      ()     => invoke('sync:pushNow'),
+  testSyncBranch:   ()     => invoke('sync:testBranch'),
+  getBranches:      ()     => invoke('sync:branches'),
+  createBranch:     (name) => invoke('sync:createBranch', name),
+  rotateBranchKey:  (id)   => invoke('sync:rotateKey', id),
+  removeBranch:     (id)   => invoke('sync:removeBranch', id),
+
   // Users
   getUsers:       ()           => invoke('users:getAll'),
   createUser:     (data)       => invoke('users:create', data),
@@ -90,6 +99,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pickMicrosipFile:   ()        => invoke('import:pickMicrosip'),
   previewMicrosip:    ()        => invoke('import:microsipPreview'),
   applyMicrosip:      (options) => invoke('import:microsipApply', options),
+
+  // Entrada con PIN
+  getLoginUsers:    ()            => invoke('auth:users'),
+  getCurrentUser:   ()            => invoke('auth:current'),
+  login:            (userId, pin) => invoke('auth:login', userId, pin),
+  logout:           ()            => invoke('auth:logout'),
+  getPlaces:        ()            => invoke('auth:places'),
+  openTabla:        (stationId)   => invoke('auth:openTabla', stationId),
 
   // Administrador (precios, catálogo, configuración)
   unlockAdmin:      (pin)      => invoke('auth:unlockAdmin', pin),

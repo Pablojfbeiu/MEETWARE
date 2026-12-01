@@ -1,0 +1,9 @@
+{
+  "name": "meetware-relay",
+  "private": true,
+  "description": "Relevo de sucursales de Meetware (Cloudflare Workers + D1)",
+  "type": "module",
+  "scripts": {
+    "deploy": "npx wrangler deploy"
+  }
+}

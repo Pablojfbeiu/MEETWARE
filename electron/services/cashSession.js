@@ -1,5 +1,6 @@
 const { getDB } = require('../db/database')
 const bcrypt = require('bcryptjs')
+const { ROLES, isButcher, canOpenRegister } = require('./roles')
 
 const SESSION_SELECT = `
   SELECT cs.*, r.name AS register_name, r.kind AS register_kind, u.name AS user_name, cb.name AS closed_by_name
@@ -26,11 +27,12 @@ function getActive() {
 
 function getAll(filters = {}) {
   const db = getDB()
-  const { from, to, register_id, status, limit = 200 } = filters
+  const { from, to, register_id, user_id, status, limit = 200 } = filters
   const where = []
   const params = []
   if (from && to)  { where.push('date(cs.opened_at) BETWEEN date(?) AND date(?)'); params.push(from, to) }
   if (register_id) { where.push('cs.register_id = ?'); params.push(register_id) }
+  if (user_id)     { where.push('cs.user_id = ?'); params.push(user_id) }
   if (status)      { where.push('cs.status = ?'); params.push(status) }
   params.push(limit)
 
@@ -42,7 +44,8 @@ function getAll(filters = {}) {
   `).all(...params).map(withSummary)
 }
 
-function open({ register_id, user_id, pin, opening_amount_cents = 0 }) {
+// authenticated: main.js ya comprobó el PIN al entrar (va aparte de los datos que manda la pantalla).
+function open({ register_id, user_id, pin, opening_amount_cents = 0 }, { authenticated = false } = {}) {
   const db = getDB()
 
   const register = db.prepare('SELECT * FROM registers WHERE id = ? AND active = 1').get(register_id)
@@ -50,8 +53,11 @@ function open({ register_id, user_id, pin, opening_amount_cents = 0 }) {
 
   const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(user_id)
   if (!user) throw new Error('Selecciona el cajero')
-  if (user.role === 'carnicero') throw new Error('Un carnicero no puede abrir caja: entra desde su tabla')
-  if (!pin || !bcrypt.compareSync(String(pin), user.pin_hash)) throw new Error('PIN incorrecto')
+  if (isButcher(user.role)) throw new Error('Un carnicero no puede abrir caja: entra desde su tabla')
+  if (!canOpenRegister(user.role, register.kind)) {
+    throw new Error(`${ROLES[user.role]} no puede abrir una caja de ${register.kind}`)
+  }
+  if (!authenticated && (!pin || !bcrypt.compareSync(String(pin), user.pin_hash))) throw new Error('PIN incorrecto')
 
   const opening = Math.round(Number(opening_amount_cents) || 0)
   if (opening < 0) throw new Error('El fondo inicial no puede ser negativo')
