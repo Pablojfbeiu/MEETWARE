@@ -44,7 +44,7 @@ function requireOwnSession(user, sessionId) {
   if (!s || s.user_id !== user.id) throw new Error('Esa caja la abrió otra persona')
 }
 
-// Una venta cobrada es de quien abrió esa caja; una orden pendiente, del tipo de caja de su puesto.
+// Lo cobrado o cancelado es de quien abrió esa caja; una orden pendiente, del tipo de caja de su puesto.
 function requireSale(user, saleId) {
   if (user.role === 'admin') return
   const sale = getDB().prepare(`
@@ -55,7 +55,7 @@ function requireSale(user, saleId) {
     WHERE s.id = ?
   `).get(saleId)
   if (!sale) return // el servicio contesta que no existe
-  if (sale.status === 'completed') return requireOwnSession(user, sale.cash_session_id)
+  if (sale.status !== 'pending') return requireOwnSession(user, sale.cash_session_id)
   if (!canOpenRegister(user.role, sale.register_kind)) {
     throw new Error('Esa orden es de otra caja')
   }

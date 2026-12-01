@@ -463,7 +463,7 @@ function cancel(id, reason, user_id = null) {
     `).run(motivo, id)
   })()
 
-  return { ok: true }
+  return getById(id)
 }
 
 /**
@@ -474,7 +474,8 @@ function cancel(id, reason, user_id = null) {
  *  status | statuses[]  — pending / completed / cancelled
  *  cash_session_id, search (folio, referencia o cliente)
  */
-// viewer ({ user_id, kind }) lo pone main.js: sus propias ventas y las órdenes de su tipo de caja.
+// viewer ({ user_id, kind }) lo pone main.js: lo cobrado o cancelado en sus turnos
+// y las órdenes pendientes de su tipo de caja.
 function getAll(filters = {}, viewer = null) {
   const db = getDB()
   const {
@@ -498,7 +499,7 @@ function getAll(filters = {}, viewer = null) {
 
   if (cash_session_id) { where.push('s.cash_session_id = ?'); params.push(cash_session_id) }
   if (viewer) {
-    where.push("((s.status <> 'pending' AND cs.user_id = ?) OR (s.status <> 'completed' AND r.kind = ?))")
+    where.push("((s.status <> 'pending' AND cs.user_id = ?) OR (s.status = 'pending' AND r.kind = ?))")
     params.push(viewer.user_id, viewer.kind)
   }
   if (search) {

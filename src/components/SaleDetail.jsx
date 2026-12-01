@@ -29,21 +29,20 @@ export default function SaleDetail({ saleId, onClose, onChanged, navigate }) {
     }
   }
 
-  async function changed() {
-    await load()
+  // Usa la venta que regresa el sistema: una orden de otro turno, ya cancelada, no se puede volver a consultar.
+  async function changed(updated) {
+    setSale(updated)
     setView(null)
     refreshAlerts()
     onChanged?.()
   }
 
   async function handlePay(payment) {
-    await window.electronAPI.completeOrder(sale.id, { cash_session_id: session.id, ...payment })
-    await changed()
+    await changed(await window.electronAPI.completeOrder(sale.id, { cash_session_id: session.id, ...payment }))
   }
 
   async function handleCancel(reason) {
-    await window.electronAPI.cancelSale(sale.id, reason)
-    await changed()
+    await changed(await window.electronAPI.cancelSale(sale.id, reason))
   }
 
   async function openPay() {

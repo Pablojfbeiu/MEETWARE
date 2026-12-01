@@ -999,6 +999,23 @@ test('empleadas: sin costos, solo sus ventas, y el crédito lo autoriza el dueñ
   assert.deepEqual(seen(lupita), [pedido.id])
   assert.deepEqual(seen(dueno), [mine.id, other.id, order.id, pedido.id])
   assert.equal(sales.countPending(access.salesViewer(rosa)), 1)
+
+  // Lo cancelado en el turno de otra persona tampoco se ve, ni en la lista ni por su número.
+  const otherCancelled = sales.register({ cash_session_id: s2.id, items, payment_method: 'tarjeta' })
+  sales.cancel(otherCancelled.id, 'Error', ana.id)
+  const mineCancelled = sales.register({ cash_session_id: s1.id, items, payment_method: 'tarjeta' })
+  sales.cancel(mineCancelled.id, 'Error', rosa.id)
+  assert.deepEqual(seen(rosa), [mine.id, order.id, mineCancelled.id])
+  assert.deepEqual(seen(ana), [other.id, order.id, otherCancelled.id])
+  assert.throws(() => access.requireSale(rosa, otherCancelled.id), /otra persona/)
+  access.requireSale(rosa, mineCancelled.id)
+  access.requireSale(dueno, otherCancelled.id)
+
+  // Rosa sí puede cancelar una orden pendiente de su tipo de caja; después ya es del turno de Ana.
+  const pending = sales.createOrder({ cash_session_id: s2.id, items })
+  access.requireSale(rosa, pending.id)
+  assert.equal(sales.cancel(pending.id, 'Se fue', rosa.id).status, 'cancelled')
+  assert.throws(() => access.requireSale(rosa, pending.id), /otra persona/)
   assert.equal(sales.countPending(), 2)
   assert.throws(() => access.requireSale(rosa, other.id), /otra persona/)
   assert.throws(() => access.requireRegister(rosa, pedidos.id), /no es de tu puesto/)

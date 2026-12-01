@@ -355,6 +355,18 @@ async function main() {
   const paid = await page.evaluate(id => window.electronAPI.getSale(id), fromTabla.id)
   check(paid.status === 'completed' && paid.prepared_by_name === 'Juan', 'la cajera cobró la orden despachada por Juan')
 
+  // Cancelar desde la pantalla: el detalle muestra la venta ya cancelada.
+  await page.click('nav >> text=Ventas')
+  await page.click(`text=${fromTabla.folio}`)
+  await page.click('button:has-text("Cancelar venta")')
+  await page.fill('textarea', 'Prueba de cancelación')
+  await page.click('button:has-text("Cancelar venta") >> nth=-1')
+  await page.waitForSelector(`h3:has-text("Venta ${fromTabla.folio}")`)
+  await page.waitForSelector('text=Prueba de cancelación')
+  await shot(page, 'venta-cancelada')
+  check(await page.locator('button:has-text("Cancelar venta")').count() === 0, 'al cancelar, el detalle muestra la venta cancelada y su motivo')
+  await page.keyboard.press('Escape')
+
   const menu = await page.innerText('nav')
   check(!/Inventario|Reportes|Catálogo|Configuración/.test(menu), 'la cajera no ve inventario, reportes, catálogo ni configuración')
   const denied = await page.evaluate(async () => {
@@ -370,7 +382,9 @@ async function main() {
     }
     const stock = await api.getStock()
     if (stock.some(p => 'cost_cents' in p)) open.push('costos')
-    const [sale] = await api.getSales({ status: 'completed' })
+    const [session] = await api.getOpenCashSessions()
+    const [product] = await api.getProducts()
+    const sale = await api.registerSale({ cash_session_id: session.id, payment_method: 'tarjeta', items: [{ product_id: product.id, quantity: 1 }] })
     if (/unit_cost_cents/.test(JSON.stringify(await api.getSale(sale.id)))) open.push('costos en la venta')
     const friend = await api.createCustomer({ name: 'Amiga', credit_limit_cents: 999999, credit_allowed: true })
     const changed = await api.updateCustomer(friend.id, { credit_allowed: true, credit_limit_cents: 5 })
