@@ -1,14 +1,15 @@
 /**
  * Terminal: una computadora de la sucursal que usa la base de la principal por la red local.
- * Guarda su conexión en terminal.json (carpeta de datos de la app): dirección, puerto y clave.
- * Cada llamada de la pantalla se manda a la principal (/api/terminal/call), que aplica los mismos permisos.
- * También pide e imprime aquí las órdenes de las cajas que tienen su impresora en esta computadora.
- * Si la principal cambia de dirección (DHCP), la vuelve a buscar en la red por su identificador.
+ * Guarda su conexión en terminal.json (carpeta de datos de la app): dirección, puerto, su número y su clave.
+ * Cada llamada de la pantalla se manda a la principal cifrada (secureChannel.js): la clave no viaja y solo la
+ * principal verdadera puede leer y contestar. También pide e imprime aquí las órdenes de las cajas que tienen
+ * su impresora en esta computadora. Si la principal cambia de dirección (DHCP), la vuelve a buscar en la red.
  */
 const http = require('http')
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
+const channel = require('./secureChannel')
 const { discover } = require('../server/discovery')
 
 const FILE = 'terminal.json'
@@ -22,7 +23,7 @@ const REDISCOVER_MS = 15000
 function loadConfig(dir) {
   try {
     const c = JSON.parse(fs.readFileSync(path.join(dir, FILE), 'utf8'))
-    if (!c.host || !c.port || !/^[0-9a-f]{64}$/.test(c.token || '')) return null
+    if (!c.host || !c.port || !c.terminal_id || !/^[0-9a-f]{64}$/.test(c.token || '')) return null
     return c
   } catch { return null }
 }
@@ -60,18 +61,15 @@ function offline(cause) {
 }
 
 /**
- * POST JSON a la principal. Sin respuesta → error con offline = true.
+ * POST JSON. Sin respuesta → error con offline = true.
  * Respuesta con error → error con su mensaje y status (401 = la clave ya no sirve).
  */
-function request({ host, port }, pathname, body = {}, { token = null, timeout = CALL_TIMEOUT } = {}) {
+function request({ host, port }, pathname, body = {}, { headers = {}, timeout = CALL_TIMEOUT } = {}) {
   return new Promise((resolve, reject) => {
     const data = Buffer.from(JSON.stringify(body))
     const req = http.request({
       host, port, path: pathname, method: 'POST', timeout,
-      headers: {
-        'Content-Type': 'application/json', 'Content-Length': data.length,
-        ...(token ? { Authorization: `Terminal ${token}` } : {}),
-      },
+      headers: { 'Content-Type': 'application/json', 'Content-Length': data.length, ...headers },
     }, (res) => {
       const chunks = []
       res.on('data', c => chunks.push(c))
@@ -92,33 +90,54 @@ function request({ host, port }, pathname, body = {}, { token = null, timeout = 
 }
 
 /**
- * ¿Es de verdad la principal con la que se emparejó esta terminal? Se manda un reto al azar y la
- * principal contesta HMAC(sha256(clave), reto); la clave nunca viaja. Una computadora cualquiera de la
- * red puede contestar al aviso UDP con el identificador de la principal, pero no puede calcular esto.
+ * Petición cifrada a la principal. La respuesta solo se acepta si viene cifrada con la misma llave y trae el
+ * mismo número de la petición: un impostor puede reenviar los sobres, pero no leerlos ni inventarlos.
  */
-async function verifyPrincipal(target, cfg) {
-  if (!cfg.terminal_id) return false
+async function secureRequest(target, cfg, route, body = {}, opts = {}) {
+  const key = channel.keyFromToken(cfg.token)
   const nonce = crypto.randomBytes(16).toString('hex')
-  try {
-    const { proof } = await request(target, '/api/terminal/prove', { terminal_id: cfg.terminal_id, nonce }, { timeout: 5000 })
-    const expected = crypto.createHmac('sha256', crypto.createHash('sha256').update(cfg.token).digest('hex')).update(nonce).digest('hex')
-    return typeof proof === 'string' && proof.length === expected.length
-      && crypto.timingSafeEqual(Buffer.from(proof), Buffer.from(expected))
-  } catch { return false }
+  const envelope = channel.seal(key, { path: route, body, ts: Date.now(), nonce })
+  const res = await request(target, '/api/terminal/s', envelope, { ...opts, headers: { 'X-Meetware-Terminal': String(cfg.terminal_id) } })
+  let msg
+  try { msg = channel.open(key, res) } catch { msg = null }
+  if (!msg || msg.nonce !== nonce) {
+    const err = new Error('La respuesta no vino de la computadora principal de esta terminal')
+    err.notPrincipal = true
+    throw err
+  }
+  if (msg.status !== 200) {
+    const err = new Error(msg.error || `La computadora principal respondió ${msg.status}`)
+    err.status = msg.status
+    throw err
+  }
+  return msg.body
 }
 
-// Conectarse por primera vez con el código de 6 números.
+// ¿En esta dirección está la principal de esta terminal? (solo ella puede contestar el sobre)
+async function verifyPrincipal(target, cfg) {
+  try { return (await secureRequest(target, cfg, '/ping', {}, { timeout: 5000 }))?.ok === true } catch { return false }
+}
+
+// Conectarse por primera vez con el código de 6 números (ECDH: ni el código ni la clave viajan legibles).
 async function pairWith({ host, port, code, name }) {
   const target = { host: cleanHost(host), port: cleanPort(port) }
-  if (!/^\d{6}$/.test(String(code || '').trim())) throw new Error('El código tiene 6 números')
-  let r
+  const c = String(code || '').trim()
+  if (!/^\d{6}$/.test(c)) throw new Error('El código tiene 6 números')
+  const n = String(name || '').trim().slice(0, 40)
+  const mine = channel.ecdh()
+  let box, key
   try {
-    r = await request(target, '/api/terminal/pair', { code: String(code).trim(), name }, { timeout: 10000 })
+    const start = await request(target, '/api/terminal/pair/start', { pub: mine.pub }, { timeout: 10000 })
+    key = channel.pairKey(mine.secret(start.pub), c)
+    const mac = channel.pairMac(key, n, mine.pub)
+    box = (await request(target, '/api/terminal/pair/finish', { session: start.session, name: n, pub: mine.pub, mac }, { timeout: 10000 })).box
   } catch (err) {
     if (err.offline) throw new Error(`No se encontró Meetware en ${target.host}:${target.port}. Revisa la dirección y que la principal esté prendida.`)
     if (err.status === 404) throw new Error('Esa computadora no acepta conexiones. En la principal: Configuración → Computadoras.')
     throw err
   }
+  let r
+  try { r = channel.open(key, box) } catch { throw new Error('La respuesta no vino de la computadora principal') }
   return {
     host: target.host, port: target.port, token: r.token, name: r.terminal.name, terminal_id: r.terminal.id,
     principal_id: r.principal?.id || null, principal_name: r.principal?.name || '',
@@ -156,28 +175,31 @@ function createTerminalClient({ dir, version, getPrinters = async () => [], prin
     if (JSON.stringify(status()) !== before) onStatus(status())
   }
 
-  // La principal pudo cambiar de dirección: se busca en la red por su identificador.
+  // La principal pudo cambiar de dirección: se busca en la red y solo se acepta la que contesta el sobre cifrado.
   async function rediscover() {
     if (!cfg.principal_id || Date.now() - lastDiscovery < REDISCOVER_MS) return
     lastDiscovery = Date.now()
     const candidates = (await discoverFn()).filter(p => p.id === cfg.principal_id && (p.host !== cfg.host || p.port !== cfg.port))
-    let found = null
-    for (const p of candidates) if (await verifyPrincipal(p, cfg)) { found = p; break }
-    if (found) {
-      cfg = { ...cfg, host: found.host, port: found.port }
-      saveConfig(dir, cfg)
-      onStatus(status())
+    for (const p of candidates) {
+      if (await verifyPrincipal(p, cfg)) {
+        cfg = { ...cfg, host: p.host, port: p.port }
+        saveConfig(dir, cfg)
+        onStatus(status())
+        return
+      }
     }
   }
 
-  async function send(pathname, body, opts) {
+  const lostMessage = () => `Sin conexión con ${cfg.principal_name || 'la computadora principal'} (${cfg.host}). Revisa el cable o el wifi.`
+
+  async function send(route, body, opts) {
     try {
-      const r = await request(cfg, pathname, body, { token: cfg.token, ...opts })
+      const r = await secureRequest(cfg, cfg, route, body, opts)
       set({ connected: true, authorized: true, error: null })
       return r
     } catch (err) {
-      if (err.offline) {
-        set({ connected: false, said_hello: false, error: `Sin conexión con ${cfg.principal_name || 'la computadora principal'} (${cfg.host}). Revisa el cable o el wifi.` })
+      if (err.offline || err.notPrincipal) {
+        set({ connected: false, said_hello: false, error: lostMessage() })
         rediscover().catch(() => {})
         throw new Error(state.error)
       }
@@ -189,7 +211,7 @@ function createTerminalClient({ dir, version, getPrinters = async () => [], prin
   async function hello() {
     let printers = []
     try { printers = await getPrinters() } catch {}
-    const r = await send('/api/terminal/hello', { boot, printers, version })
+    const r = await send('/hello', { boot, printers, version })
     set({ said_hello: true, principal_version: r.principal?.version || null })
     if (r.principal?.name && r.principal.name !== cfg.principal_name) {
       cfg = { ...cfg, principal_name: r.principal.name }
@@ -197,21 +219,18 @@ function createTerminalClient({ dir, version, getPrinters = async () => [], prin
     }
   }
 
-  async function call(channel, args, windowId) {
-    const r = await send('/api/terminal/call', { boot, window: String(windowId), channel, args })
-    return r.result
-  }
+  const call = (ch, args, windowId) => send('/call', { boot, window: String(windowId), channel: ch, args })
 
   // Imprime aquí lo que le toca a esta computadora.
   async function printPending() {
-    const { jobs } = await send('/api/terminal/print/claim', {})
+    const { jobs } = await send('/print/claim', {})
     for (const job of jobs) {
       let error = null
       try {
         const r = await printHtml(job.html, { deviceName: job.deviceName })
         if (!r?.ok) error = 'La impresora no imprimió'
       } catch (err) { error = err.message }
-      await send('/api/terminal/print/done', { id: job.id, error }).catch(() => {})
+      await send('/print/done', { id: job.id, error }).catch(() => {})
     }
   }
 
@@ -225,10 +244,9 @@ function createTerminalClient({ dir, version, getPrinters = async () => [], prin
     timer.unref?.()
   }
 
-  // Cambiar a mano la dirección de la principal (misma clave).
+  // Cambiar a mano la dirección de la principal: solo si ahí contesta su principal.
   async function setAddress({ host, port }) {
     const next = { ...cfg, host: cleanHost(host), port: cleanPort(port) }
-    // Antes de mandarle la clave, que demuestre que es la principal de esta terminal.
     if (!(await verifyPrincipal(next, cfg))) {
       throw new Error(`En ${next.host}:${next.port} no está la computadora principal de esta terminal (o no contesta)`)
     }
@@ -248,4 +266,6 @@ function createTerminalClient({ dir, version, getPrinters = async () => [], prin
   }
 }
 
-module.exports = { createTerminalClient, loadConfig, saveConfig, removeConfig, pairWith, request, cleanHost, verifyPrincipal }
+module.exports = {
+  createTerminalClient, loadConfig, saveConfig, removeConfig, pairWith, request, secureRequest, verifyPrincipal, cleanHost,
+}

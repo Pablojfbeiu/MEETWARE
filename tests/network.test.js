@@ -192,7 +192,7 @@ test('sin conexión la terminal lo dice claro y la vuelve a buscar en la red', a
     let body = ''
     req.on('data', c => { body += c })
     req.on('end', () => {
-      seenByImpostor.push({ path: req.url, auth: req.headers.authorization || null })
+      seenByImpostor.push({ path: req.url, raw: body + JSON.stringify(req.headers) })
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ proof: 'f'.repeat(64), result: null }))
     })
@@ -218,9 +218,10 @@ test('sin conexión la terminal lo dice claro y la vuelve a buscar en la red', a
     await new Promise(r => setTimeout(r, 300))
     assert.equal(asked.length, 1)
     assert.equal(client.loadConfig(dir).port, moved.port, 'se cambia a la que comprobó ser su principal, no al impostor')
-    assert.ok(seenByImpostor.every(r => r.auth === null), 'al impostor nunca se le manda la clave')
+    const token = client.loadConfig(dir).token
+    assert.ok(seenByImpostor.length > 0 && seenByImpostor.every(r => !r.raw.includes(token)), 'al impostor nunca le llega la clave')
     await assert.rejects(t.setAddress({ host: '127.0.0.1', port: fakePort }), /no está la computadora principal/)
-    assert.ok(seenByImpostor.every(r => r.auth === null))
+    assert.ok(seenByImpostor.every(r => !r.raw.includes(token)))
     await assert.rejects(t.setAddress({ host: '127.0.0.1', port: 1 }), /no está la computadora principal/)
   } finally { await moved.srv.close(); await new Promise(r => impostor.close(r)) }
 })
@@ -243,7 +244,7 @@ test('si la principal cambia de dirección, la terminal la acepta solo tras comp
 test('la conexión de la terminal se guarda en disco y se valida', async () => {
   const dir = tmpDir()
   assert.equal(client.loadConfig(dir), null)
-  client.saveConfig(dir, { host: '10.0.0.5', port: 4500, token: 'a'.repeat(64), name: 'Caja 2' })
+  client.saveConfig(dir, { host: '10.0.0.5', port: 4500, token: 'a'.repeat(64), name: 'Caja 2', terminal_id: 1 })
   assert.equal(client.loadConfig(dir).host, '10.0.0.5')
   client.saveConfig(dir, { host: '10.0.0.5', port: 4500, token: 'corta' })
   assert.equal(client.loadConfig(dir), null)
@@ -260,7 +261,7 @@ test('con las tablas apagadas el servidor solo atiende a las computadoras', asyn
     const r = await client.request({ host: '127.0.0.1', port }, '/api/tabla/login', {}).catch(e => e)
     assert.equal(r.status, 404)
     assert.match(r.message, /tablas están apagadas/)
-    const bad = await client.request({ host: '127.0.0.1', port }, '/api/terminal/call', {}, { token: 'f'.repeat(64) }).catch(e => e)
+    const bad = await client.request({ host: '127.0.0.1', port }, '/api/terminal/s', {}, { headers: { 'X-Meetware-Terminal': '99' } }).catch(e => e)
     assert.equal(bad.status, 401)
   } finally { await srv.close() }
 })
@@ -297,4 +298,52 @@ test('la migración 010 conserva la fila de impresión anterior', () => {
   assert.equal(job.error, 'Sin papel')
   assert.equal(job.attempts, 5)
   assert.match(db.prepare("SELECT value FROM settings WHERE key = 'lan_id'").get().value, /^[0-9a-f]{16}$/)
+})
+
+test('lo que viaja por la red va cifrado: ni la clave, ni el PIN, ni el código se ven, y no se puede repetir', async () => {
+  const { srv, port } = await principal()
+  // Un "espía" entre la terminal y la principal: reenvía todo y guarda lo que ve.
+  const seen = []
+  let last = null
+  const spy = require('http').createServer((req, res) => {
+    let body = ''
+    req.on('data', c => { body += c })
+    req.on('end', () => {
+      if (req.url === '/api/terminal/s') last = { body, headers: { 'Content-Type': 'application/json', 'X-Meetware-Terminal': req.headers['x-meetware-terminal'] } }
+      const fwd = require('http').request({ host: '127.0.0.1', port, path: req.url, method: 'POST', headers: { 'Content-Type': 'application/json', ...(req.headers['x-meetware-terminal'] ? { 'X-Meetware-Terminal': req.headers['x-meetware-terminal'] } : {}) } }, (r2) => {
+        let out = ''
+        r2.on('data', c => { out += c })
+        r2.on('end', () => { seen.push(body, out); res.writeHead(r2.statusCode, { 'Content-Type': 'application/json' }); res.end(out) })
+      })
+      fwd.end(body)
+    })
+  })
+  await new Promise(r => spy.listen(0, '127.0.0.1', r))
+  try {
+    const { code } = terminals.startPairing()
+    const cfg = await client.pairWith({ host: '127.0.0.1', port: spy.address().port, code, name: 'Caja 2' })
+    const dir = tmpDir()
+    client.saveConfig(dir, cfg)
+    const t = client.createTerminalClient({ dir, version: '9.9.9', discoverFn: async () => [] })
+    await t.hello()
+    assert.equal((await t.call('auth:login', [1, '1234'], 1)).name, 'Admin')
+    const wire = seen.join('\n')
+    assert.ok(!wire.includes(cfg.token), 'la clave no viaja')
+    assert.ok(!wire.includes(code), 'el código no viaja')
+    assert.ok(!wire.includes('"1234"') && !wire.includes('Admin'), 'ni el PIN ni las respuestas se ven')
+
+    // Repetir una petición capturada no sirve.
+    const replay = await new Promise((resolve) => {
+      const r = require('http').request({ host: '127.0.0.1', port, path: '/api/terminal/s', method: 'POST', headers: last.headers }, (res) => {
+        let out = ''; res.on('data', c => { out += c }); res.on('end', () => resolve({ status: res.statusCode, out }))
+      })
+      r.end(last.body)
+    })
+    assert.equal(replay.status, 401)
+    assert.match(replay.out, /repetida/)
+
+    // Código equivocado: no se entrega ninguna clave.
+    terminals.startPairing()
+    await assert.rejects(client.pairWith({ host: '127.0.0.1', port, code: '000001' === code ? '000002' : '000001', name: 'Caja 3' }), /Código incorrecto/)
+  } finally { await srv.close(); await new Promise(r => spy.close(r)) }
 })

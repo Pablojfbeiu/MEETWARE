@@ -429,10 +429,12 @@ function registerIPC() {
     const job = queue.startManual(mySale(e, id))
     try { return { job_id: job, ...renderOrder(id, { allowDialog: true }) } } catch (err) { queue.finish(job, err.message); throw err }
   })
-  handle('print:orderDone',   (_, jobId, error) => {
+  handle('print:orderDone',   (e, jobId, error) => {
     const job = require('./db/database').getDB()
-      .prepare("SELECT id FROM print_jobs WHERE id = ? AND status = 'imprimiendo' AND terminal_id IS NULL").get(Number(jobId))
-    if (job) require('./services/printQueue').finish(job.id, error ? String(error).slice(0, 300) : null)
+      .prepare("SELECT id, sale_id FROM print_jobs WHERE id = ? AND kind = 'orden' AND status = 'imprimiendo' AND terminal_id IS NULL").get(Number(jobId))
+    if (!job) return null
+    mySale(e, job.sale_id) // solo quien puede ver esa orden
+    require('./services/printQueue').finish(job.id, error ? String(error).slice(0, 300) : null)
     return null
   })
   handle('print:comandaJob',  (e, id) => renderComanda(mySale(e, id), { allowDialog: true }))
@@ -460,11 +462,9 @@ function registerIPC() {
   handle('net:connect',       admin(async (_, data) => {
     const open = require('./db/database').getDB().prepare("SELECT COUNT(*) AS n FROM cash_sessions WHERE status = 'open'").get().n
     if (open) throw new Error('Hay cajas abiertas en esta computadora. Haz su corte antes de conectarla a otra.')
+    if (terminals.isOwnCode(data?.code)) throw new Error('Ese código lo está mostrando esta misma computadora')
     const cfg = await terminalClient.pairWith(data || {})
-    if (cfg.principal_id && cfg.principal_id === settings.get().lan_id) {
-      terminals.revoke(cfg.terminal_id) // se registró a sí misma: se deshace
-      throw new Error('Esa es esta misma computadora')
-    }
+    if (cfg.principal_id && cfg.principal_id === settings.get().lan_id) throw new Error('Esa es esta misma computadora')
     terminalClient.saveConfig(app.getPath('userData'), cfg)
     restartApp()
     return { ok: true }
@@ -538,9 +538,17 @@ function restartApp() {
 }
 
 // Dejar de usar la principal: se pide el PIN de administrador de esta computadora (su propia base).
+const disconnectFails = { count: 0, until: 0 }
+
 async function disconnectTerminal(pin) {
+  if (disconnectFails.until > Date.now()) throw new Error('Demasiados intentos. Espera un minuto.')
   setupDB()
-  require('./services/auth').verifyAdminPin(pin)
+  try {
+    require('./services/auth').verifyAdminPin(pin)
+  } catch (err) {
+    if (++disconnectFails.count >= 5) Object.assign(disconnectFails, { count: 0, until: Date.now() + 60000 })
+    throw err
+  }
   terminal.stop()
   terminalClient.removeConfig(app.getPath('userData'))
   restartApp()
@@ -586,6 +594,15 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  })
+
+  // La tabla va en un iframe: solo se permite cargarla de esta computadora o de su principal.
+  mainWindow.webContents.session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, done) => {
+    if (details.resourceType !== 'subFrame') return done({})
+    let origin = ''
+    try { origin = new URL(details.url).origin } catch {}
+    const allowed = /^http:\/\/localhost(:\d+)?$/.test(origin) || (terminal && origin === terminal.baseUrl())
+    done({ cancel: !allowed })
   })
 
   if (isDev) {

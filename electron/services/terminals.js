@@ -5,6 +5,7 @@
  */
 const crypto = require('crypto')
 const { getDB } = require('../db/database')
+const channel = require('../net/secureChannel')
 
 const CODE_MINUTES = 10
 const CODE_TRIES = 5
@@ -50,6 +51,61 @@ function pair({ code, name }, { now = Date.now() } = {}) {
   return { token, terminal: { id: Number(id), name: n } }
 }
 
+/**
+ * Emparejamiento por la red, en dos pasos (ECDH P-256):
+ *  1. startPairSession(pub): la terminal manda su llave pública; la principal contesta la suya.
+ *  2. finishPair({ session, name, mac }): la terminal firma con una llave derivada del secreto ECDH y del
+ *     código (el código no viaja). Si la firma cuadra, la clave nueva sale cifrada con esa llave.
+ */
+const sessions = new Map() // session → { secret, expires }
+
+function startPairSession(pub, { now = Date.now() } = {}) {
+  if (!pairing || pairing.expires < now) throw new Error('No hay un código vigente. Genera uno nuevo en la computadora principal.')
+  for (const [k, v] of sessions) if (v.expires < now) sessions.delete(k)
+  if (sessions.size >= 20) throw new Error('Demasiados intentos. Espera un minuto.')
+  const server = channel.ecdh()
+  let shared
+  try { shared = server.secret(pub) } catch { throw new Error('Solicitud inválida') }
+  const session = crypto.randomBytes(16).toString('hex')
+  sessions.set(session, { shared, expires: now + 60000 })
+  return { session, pub: server.pub }
+}
+
+function finishPair({ session, name, mac, pub }, { now = Date.now() } = {}) {
+  const s = sessions.get(String(session || ''))
+  sessions.delete(String(session || ''))
+  if (!s || s.expires < now) throw new Error('Se tardó demasiado. Vuelve a intentar.')
+  const n = cleanName(name)
+  if (!pairing || pairing.expires < now) {
+    pairing = null
+    throw new Error('No hay un código vigente. Genera uno nuevo en la computadora principal.')
+  }
+  const key = channel.pairKey(s.shared, pairing.code)
+  if (!channel.sameHex(mac, channel.pairMac(key, n, pub))) {
+    if (++pairing.tries >= CODE_TRIES) pairing = null
+    throw new Error('Código incorrecto')
+  }
+  return { key, ...pair({ code: pairing.code, name: n }, { now }) }
+}
+
+// ¿Este código lo está mostrando esta misma computadora? (para no conectarla consigo misma)
+const isOwnCode = (code) => !!pairing && pairing.code === String(code || '').trim()
+
+// Llave del canal cifrado de una terminal (SHA-256 de su clave).
+function keyFor(id) {
+  const t = getDB().prepare('SELECT token_hash FROM terminals WHERE id = ? AND active = 1').get(Number(id))
+  if (!t) {
+    const err = new Error('Esta computadora ya no está autorizada. Conéctala otra vez con un código nuevo.')
+    err.status = 401
+    throw err
+  }
+  return channel.keyFromHash(t.token_hash)
+}
+
+function get(id) {
+  return getDB().prepare('SELECT id, name FROM terminals WHERE id = ? AND active = 1').get(Number(id))
+}
+
 function authenticate(token) {
   const t = token && getDB().prepare('SELECT id, name FROM terminals WHERE token_hash = ? AND active = 1').get(sha256(token))
   if (!t) {
@@ -65,17 +121,6 @@ const cleanPrinters = (list) => (Array.isArray(list) ? list : []).slice(0, 50).m
 })).filter(p => p.name)
 
 // Cada llamada cuenta como contacto; en la base se anota cuando mucho cada 20 s o si trae datos nuevos.
-// Prueba de identidad de la principal: solo quien guardó el SHA-256 de la clave puede calcularla.
-// La terminal la pide antes de confiar en una dirección nueva (sin mandar su clave).
-const proofFor = (tokenHash, nonce) => crypto.createHmac('sha256', tokenHash).update(String(nonce)).digest('hex')
-
-function prove(id, nonce) {
-  if (!/^[0-9a-f]{32}$/.test(String(nonce || ''))) throw new Error('Reto inválido')
-  const t = getDB().prepare('SELECT token_hash FROM terminals WHERE id = ? AND active = 1').get(Number(id))
-  if (!t) { const err = new Error('Computadora no encontrada'); err.status = 404; throw err }
-  return proofFor(t.token_hash, nonce)
-}
-
 function touch(id, { address, printers, version } = {}, { now = Date.now() } = {}) {
   const before = seen.get(id) || 0
   seen.set(id, now)
@@ -122,5 +167,5 @@ function revoke(id) {
 }
 
 module.exports = {
-  startPairing, cancelPairing, pair, authenticate, prove, proofFor, touch, getAll, printersOf, rename, revoke, sha256,
+  startPairing, cancelPairing, pair, startPairSession, finishPair, isOwnCode, keyFor, get, authenticate, cleanName, touch, getAll, printersOf, rename, revoke, sha256,
 }
