@@ -347,3 +347,15 @@ test('lo que viaja por la red va cifrado: ni la clave, ni el PIN, ni el código 
     await assert.rejects(client.pairWith({ host: '127.0.0.1', port, code: '000001' === code ? '000002' : '000001', name: 'Caja 3' }), /Código incorrecto/)
   } finally { await srv.close(); await new Promise(r => spy.close(r)) }
 })
+
+test('un sobre con la firma recortada o alterada no se acepta', () => {
+  const channel = require('../electron/net/secureChannel')
+  const key = channel.keyFromToken('a'.repeat(64))
+  const env = channel.seal(key, { hola: 1 })
+  assert.deepEqual(channel.open(key, env), { hola: 1 })
+  const short = { ...env, tag: Buffer.from(env.tag, 'base64').subarray(0, 4).toString('base64') }
+  assert.throws(() => channel.open(key, short), /Sobre inválido/)
+  const flipped = Buffer.from(env.data, 'base64'); flipped[0] ^= 1
+  assert.throws(() => channel.open(key, { ...env, data: flipped.toString('base64') }))
+  assert.throws(() => channel.open(channel.keyFromToken('b'.repeat(64)), env))
+})

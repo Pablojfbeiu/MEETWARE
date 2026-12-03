@@ -22,8 +22,11 @@ function seal(key, obj) {
 // Lanza si el sobre no se hizo con esta llave o se alteró.
 function open(key, env) {
   if (!env || typeof env.iv !== 'string' || typeof env.data !== 'string' || typeof env.tag !== 'string') throw new Error('Sobre inválido')
-  const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(env.iv, 'base64'))
-  d.setAuthTag(Buffer.from(env.tag, 'base64'))
+  const iv = Buffer.from(env.iv, 'base64')
+  const tag = Buffer.from(env.tag, 'base64')
+  if (iv.length !== 12 || tag.length !== 16) throw new Error('Sobre inválido') // una firma recortada sería fácil de falsificar
+  const d = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 })
+  d.setAuthTag(tag)
   const text = Buffer.concat([d.update(Buffer.from(env.data, 'base64')), d.final()]).toString('utf8')
   return JSON.parse(text)
 }
