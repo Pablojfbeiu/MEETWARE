@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import Login from './screens/Login'
 import TablaFrame from './screens/Login/TablaFrame'
 import Kbd from './components/Kbd'
+import NetBanner from './components/NetBanner'
 import { useShortcuts } from './utils/shortcuts'
 import POS from './screens/POS'
 import Orders from './screens/Orders'
@@ -53,15 +54,27 @@ export default function App() {
   useEffect(() => {
     const sync = () => window.electronAPI.getNow().then(syncClock).catch(() => {})
     const current = window.electronAPI.getCurrentUser().then(useAppStore.getState().setUser).catch(() => {})
-    Promise.all([sync(), refreshSettings(), current]).finally(() => setReady(true))
+    const net = window.electronAPI.getNetStatus().then(useAppStore.getState().setNet).catch(() => {})
+    Promise.all([sync(), refreshSettings(), current, net]).finally(() => setReady(true))
+    // Terminal: al volver la conexión con la principal se recarga la configuración (nombre del negocio, etc.).
+    const offNet = window.electronAPI.onNetStatus((status) => {
+      const before = useAppStore.getState().net
+      useAppStore.getState().setNet(status)
+      if (status.connected && !before?.connected) { refreshSettings(); sync() }
+    })
     const id = setInterval(() => { sync(); refreshAlerts() }, 60000)
-    return () => clearInterval(id)
+    return () => { clearInterval(id); offNet() }
   }, [])
 
   if (!ready) return <div className="h-screen bg-[#1A1A1A]" />
-  if (!user || !place) return <Login />
-  if (place.type === 'tabla') return <TablaFrame url={place.url} />
-  return <Shell key={`${user.id}-${place.type}-${place.register?.id}`} user={user} place={place} />
+  return (
+    <>
+      <NetBanner />
+      {!user || !place ? <Login />
+        : place.type === 'tabla' ? <TablaFrame url={place.url} />
+        : <Shell key={`${user.id}-${place.type}-${place.register?.id}`} user={user} place={place} />}
+    </>
+  )
 }
 
 function Shell({ user, place }) {

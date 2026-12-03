@@ -196,7 +196,7 @@ function getQueue(registerId) {
            (SELECT COUNT(*) FROM sale_items si WHERE si.sale_id = s.id) AS item_count
     FROM sales s
     LEFT JOIN stations st ON st.id = s.station_id
-    LEFT JOIN print_jobs pj ON pj.sale_id = s.id
+    LEFT JOIN print_jobs pj ON pj.sale_id = s.id AND pj.kind = 'orden'
     LEFT JOIN users pb    ON pb.id = s.prepared_by
     LEFT JOIN users rb    ON rb.id = s.ready_by
     LEFT JOIN customers cu ON cu.id = s.customer_id

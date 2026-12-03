@@ -10,6 +10,11 @@ const isDev = !app.isPackaged && !process.env.MEETWARE_LOAD_DIST
 if (process.env.MEETWARE_USER_DATA) app.setPath('userData', process.env.MEETWARE_USER_DATA)
 
 let mainWindow = null
+const { version } = require('../package.json')
+
+// Terminal: esta computadora usa la base de la principal por la red (electron/net/terminalClient.js).
+const terminalClient = require('./net/terminalClient')
+let terminal = null
 
 // Solo el administrador cambia precios, catálogo y configuración: se desbloquea por ventana con PIN.
 const { AdminSessions, Logins } = require('./services/auth')
@@ -23,48 +28,65 @@ const admin = (fn) => (event, ...args) => {
   return fn(event, ...args)
 }
 
-// ─── Comandas de pedidos ─────────────────────────────────────────────
-// Salen en la impresora de comandas (o la de tickets). Desde una tablet no hay diálogo que contestar,
-// así que sin impresora configurada se avisa; desde la caja (allowDialog) se abre el diálogo del sistema.
-async function printComanda(saleId, { allowDialog = false } = {}) {
-  const settings = require('./services/settingsService').get()
-  const sales = require('./services/sales')
-  const { comandaHtml } = require('./services/comanda')
+// ─── Impresión ───────────────────────────────────────────────────────
+// Lo que se imprime se arma aquí (con la base) y se imprime en la computadora de la caja:
+// en esta misma si es la principal, o en la terminal que tiene la impresora (print_jobs).
+// Desde una tablet no hay diálogo que contestar: sin impresora configurada se avisa; desde la caja
+// (allowDialog) se abre el diálogo del sistema.
+function printDate() {
   const { localDateTime } = require('./services/helpers')
-  const sale = sales.getById(saleId)
+  const now = localDateTime()
+  return { today: now.slice(0, 10), tomorrow: localDateTime('+1 day').slice(0, 10), printedAt: now }
+}
+
+// Comanda de preparación (sin precios): impresora de comandas o la de su caja.
+function renderComanda(saleId, { allowDialog = false } = {}) {
+  const settings = require('./services/settingsService').get()
+  const sale = require('./services/sales').getById(saleId)
   const deviceName = String(settings.comanda_printer || '').trim() || require('./services/registers').printerFor(sale.register_id)
   if (!deviceName && !allowDialog) {
     throw new Error('No hay impresora para comandas. El dueño la elige en Configuración → Cajas.')
   }
-  const now = localDateTime()
-  const html = comandaHtml(sale, settings, {
-    today: now.slice(0, 10), tomorrow: localDateTime('+1 day').slice(0, 10), printedAt: now,
-  })
-  const result = await require('./services/printer').printHtml(html, { deviceName })
-  if (result.ok) sales.markComandaPrinted(saleId)
-  return result
+  return { html: require('./services/comanda').comandaHtml(sale, settings, printDate()), deviceName }
 }
 
-// ─── Órdenes de las tablas: se imprimen solas en la impresora de su caja ───
-async function printOrder(saleId, { allowDialog = false } = {}) {
+// Orden de una tabla (con precios): impresora de su caja.
+function renderOrder(saleId, { allowDialog = false } = {}) {
   const sale = require('./services/sales').getById(saleId)
   const deviceName = require('./services/registers').printerFor(sale.register_id)
   if (!deviceName && !allowDialog) {
     throw new Error(`${sale.register_name} no tiene impresora. El dueño la elige en Configuración → Cajas.`)
   }
-  const { localDateTime } = require('./services/helpers')
-  const now = localDateTime()
-  const html = require('./services/comanda').comandaHtml(sale, require('./services/settingsService').get(), {
-    today: now.slice(0, 10), tomorrow: localDateTime('+1 day').slice(0, 10), printedAt: now, prices: true,
-  })
+  const html = require('./services/comanda').comandaHtml(sale, require('./services/settingsService').get(), { ...printDate(), prices: true })
+  return { html, deviceName }
+}
+
+const renderJob = (job) => (job.kind === 'comanda' ? renderComanda(job.sale_id) : renderOrder(job.sale_id))
+
+async function printHere({ html, deviceName }) {
   return require('./services/printer').printHtml(html, { deviceName })
+}
+
+// Comanda pedida desde la caja o la tabla de preparación. Si su caja imprime en otra computadora,
+// se manda a la fila y sale allá.
+async function printComanda(saleId, { allowDialog = false } = {}) {
+  const sales = require('./services/sales')
+  const sale = sales.getById(saleId)
+  const where = require('./db/database').getDB().prepare('SELECT print_terminal_id FROM registers WHERE id = ?').get(sale.register_id)
+  if (!allowDialog && where?.print_terminal_id) {
+    require('./services/printQueue').enqueueComanda(saleId, sale.register_id)
+    return { ok: true, queued: true }
+  }
+  const result = await printHere(renderComanda(saleId, { allowDialog }))
+  if (result.ok) sales.markComandaPrinted(saleId)
+  return result
 }
 
 async function reprintOrder(saleId) {
   const queue = require('./services/printQueue')
   const job = queue.startManual(saleId)
   try {
-    const r = await printOrder(saleId, { allowDialog: true })
+    const r = await printHere(renderOrder(saleId, { allowDialog: true }))
     queue.finish(job, r.ok ? null : 'No se imprimió')
     return r
   } catch (err) {
@@ -76,42 +98,71 @@ async function reprintOrder(saleId) {
 let printQueue = null
 
 // ─── Servidor de tablas (red local) ──────────────────────────────────
-const tabla = { server: null, port: null, error: null }
+// El mismo servidor atiende las tablas (si están activas) y las otras computadoras (si lan_enabled).
+const tabla = { server: null, port: null, error: null, tablas: false, lan: false, discovery: null }
+
+const principalInfo = () => {
+  const s = require('./services/settingsService').get()
+  return { id: s.lan_id, name: s.business_name || 'Meetware', version }
+}
 
 async function startTablaServer() {
   if (tabla.server) { await tabla.server.close(); tabla.server = null }
+  if (tabla.discovery) { await tabla.discovery.close(); tabla.discovery = null }
   tabla.port = null
   tabla.error = null
   const settings = require('./services/settingsService').get()
-  if (settings.tablas_enabled !== '1') return
+  tabla.tablas = settings.tablas_enabled === '1'
+  tabla.lan = settings.lan_enabled === '1'
+  if (!tabla.tablas && !tabla.lan) return
   const port = process.env.MEETWARE_TABLAS_PORT !== undefined
     ? Number(process.env.MEETWARE_TABLAS_PORT)
     : Number(settings.tablas_port) || 4500
   const { createTablaServer } = require('./server/tablaServer')
+  const { createTerminalRoutes } = require('./server/terminalApi')
+  const extraRoutes = tabla.lan ? createTerminalRoutes({
+    dispatch: dispatchRemote, renderJob, principalInfo,
+    onJobDone: (job) => { if (job.kind === 'comanda') require('./services/sales').markComandaPrinted(job.sale_id) },
+    onHello: (t, boot) => forgetTerminal(t.id, boot),
+  }) : {}
   const srv = createTablaServer({ staticDir: path.join(__dirname, '../dist'), printComanda: (id) => printComanda(id),
-    onOrder: () => printQueue?.run().catch(() => {}),
+    onOrder: () => printQueue?.run().catch(() => {}), tablas: tabla.tablas, extraRoutes,
   })
   try {
     tabla.port = await srv.listen(port)
     tabla.server = srv
   } catch (err) {
     tabla.error = err.code === 'EADDRINUSE' ? `El puerto ${port} ya está ocupado por otro programa` : err.message
+    return
   }
+  if (tabla.lan && !process.env.MEETWARE_NO_DISCOVERY) {
+    const { createResponder } = require('./server/discovery')
+    const responder = createResponder({ info: () => ({ ...principalInfo(), port: tabla.port }) })
+    if (!(await responder.start())) tabla.discovery = responder // si el puerto UDP no se pudo usar, se escribe la dirección a mano
+  }
+}
+
+// Una terminal arrancó de nuevo (boot distinto) o se quitó: sus ventanas anteriores ya no tienen sesión.
+function forgetTerminal(terminalId, keepBoot = null) {
+  const prefix = `t${terminalId}:`
+  const test = (k) => k.startsWith(prefix) && (keepBoot === null || !k.startsWith(`${prefix}${keepBoot}:`))
+  logins.forget(test)
+  adminSessions.forget(test)
 }
 
 const restartTablaServer = () => startTablaServer().catch(err => { tabla.error = err.message })
 
 const localTablaUrl = () =>
-  isDev ? 'http://localhost:5173/tabla.html' : tabla.port ? `http://localhost:${tabla.port}/tabla.html` : null
+  isDev ? 'http://localhost:5173/tabla.html' : tabla.port && tabla.tablas ? `http://localhost:${tabla.port}/tabla.html` : null
 
 function tablaInfo() {
   const { lanUrls } = require('./server/tablaServer')
-  return { running: !!tabla.server, port: tabla.port, error: tabla.error, urls: tabla.port ? lanUrls(tabla.port) : [], local: localTablaUrl() }
+  const running = !!tabla.server && tabla.tablas
+  return { running, port: running ? tabla.port : null, error: tabla.error, urls: running ? lanUrls(tabla.port) : [], local: running ? localTablaUrl() : null }
 }
 
 // Tabla en esta misma computadora (segundo monitor). Sin preload: no tiene acceso a la API de caja.
-function openTablaWindow() {
-  const url = localTablaUrl()
+function openTablaWindow(url = localTablaUrl()) {
   if (!url) throw new Error('Las tablas están apagadas. Actívalas en Configuración → Tablas.')
   const win = new BrowserWindow({
     width: 1280, height: 800, title: 'Meetware · Tabla', backgroundColor: '#1A1A1A',
@@ -139,10 +190,28 @@ function ensureDefaultUser() {
   }
 }
 
+// Canales de la pantalla → función. La principal los atiende para sus ventanas y para las de las terminales.
+const handlers = new Map()
+
+// Lo que depende de esta computadora (diálogos, archivos, ventanas, impresoras) no se atiende para otra.
+const LOCAL_ONLY = new Set([
+  'settings:backup', 'import:pickMicrosip', 'import:microsipPreview', 'import:microsipApply',
+  'tablas:openWindow', 'print:printers', 'print:html', 'print:order', 'print:comanda',
+  'net:discover', 'net:connect',
+])
+
+// Llamada de una ventana de una terminal: se atiende como si fuera una ventana de aquí, con su propia llave.
+async function dispatchRemote(channel, args, key) {
+  const fn = handlers.get(channel)
+  if (!fn) throw new Error('Esta computadora principal no tiene esa función. Actualiza Meetware en las dos.')
+  if (LOCAL_ONLY.has(channel)) throw new Error('Esto se hace en la computadora principal')
+  return fn({ sender: { id: key } }, ...args)
+}
+
 function registerIPC() {
   const access = require('./services/access')
   // Toda llamada pasa por los permisos del puesto (services/access.js).
-  const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => {
+  const handle = (channel, fn) => handlers.set(channel, (event, ...args) => {
     access.check(channel, me(event))
     return fn(event, ...args)
   })
@@ -316,7 +385,7 @@ function registerIPC() {
   handle('auth:places',  (e) => access.places(me(e)))
   handle('auth:openTabla', (e, stationId) => {
     const url = localTablaUrl()
-    if (!tabla.server || !url) throw new Error(tabla.error || 'Las tablas están apagadas. El dueño las activa en Configuración → Tablas.')
+    if (!tabla.server || !tabla.tablas || !url) throw new Error(tabla.error || 'Las tablas están apagadas. El dueño las activa en Configuración → Tablas.')
     return `${url}#t=${tabla.server.openFor(me(e), stationId)}`
   })
 
@@ -352,6 +421,156 @@ function registerIPC() {
   handle('print:order',     (e, id)    => reprintOrder(mySale(e, id)))
   handle('print:comanda',   (e, id)    => printComanda(mySale(e, id), { allowDialog: true }))
   handle('print:printers',  ()         => printer.getPrinters(mainWindow))
+
+  // Impresión desde una terminal: la principal arma el ticket y la terminal lo imprime en su impresora.
+  handle('print:target',      (_, registerId) => registers.printerFor(registerId))
+  handle('print:orderJob',    (e, id) => {
+    const queue = require('./services/printQueue')
+    const job = queue.startManual(mySale(e, id))
+    try { return { job_id: job, ...renderOrder(id, { allowDialog: true }) } } catch (err) { queue.finish(job, err.message); throw err }
+  })
+  handle('print:orderDone',   (_, jobId, error) => {
+    const job = require('./db/database').getDB()
+      .prepare("SELECT id FROM print_jobs WHERE id = ? AND status = 'imprimiendo' AND terminal_id IS NULL").get(Number(jobId))
+    if (job) require('./services/printQueue').finish(job.id, error ? String(error).slice(0, 300) : null)
+    return null
+  })
+  handle('print:comandaJob',  (e, id) => renderComanda(mySale(e, id), { allowDialog: true }))
+  handle('print:comandaDone', (e, id) => { sales.markComandaPrinted(mySale(e, id)); return null })
+
+  // Otras computadoras de la sucursal (Configuración → Computadoras)
+  const terminals = require('./services/terminals')
+  handle('net:status',        () => ({
+    mode: 'principal', enabled: tabla.lan, port: tabla.lan ? tabla.port : null, error: tabla.lan ? tabla.error : null,
+    addresses: tabla.lan && tabla.port ? require('./server/tablaServer').lanUrls(tabla.port).map(u => new URL(u).hostname) : [],
+    discovery: !!tabla.discovery, version,
+  }))
+  handle('net:terminals',     admin(() => terminals.getAll()))
+  handle('net:startPairing',  admin(async () => {
+    if (settings.get().lan_enabled !== '1') { settings.save({ lan_enabled: '1' }); await startTablaServer() }
+    if (!tabla.server) throw new Error(tabla.error || 'No se pudo abrir la conexión en la red')
+    return terminals.startPairing()
+  }))
+  handle('net:cancelPairing', admin(() => { terminals.cancelPairing(); return null }))
+  handle('net:renameTerminal', admin((_, id, name) => { terminals.rename(id, name); return terminals.getAll() }))
+  handle('net:revokeTerminal', admin((_, id) => { terminals.revoke(id); forgetTerminal(id); return terminals.getAll() }))
+  handle('net:printers',      admin((_, terminalId) => (terminalId ? terminals.printersOf(terminalId) : printer.getPrinters(mainWindow))))
+  handle('net:discover',      admin(() => require('./server/discovery').discover()))
+  // Convertir esta computadora en terminal de otra principal. Sus datos se quedan en el disco, sin usarse.
+  handle('net:connect',       admin(async (_, data) => {
+    const open = require('./db/database').getDB().prepare("SELECT COUNT(*) AS n FROM cash_sessions WHERE status = 'open'").get().n
+    if (open) throw new Error('Hay cajas abiertas en esta computadora. Haz su corte antes de conectarla a otra.')
+    const cfg = await terminalClient.pairWith(data || {})
+    if (cfg.principal_id && cfg.principal_id === settings.get().lan_id) {
+      terminals.revoke(cfg.terminal_id) // se registró a sí misma: se deshace
+      throw new Error('Esa es esta misma computadora')
+    }
+    terminalClient.saveConfig(app.getPath('userData'), cfg)
+    restartApp()
+    return { ok: true }
+  }))
+}
+
+// En la principal: cada canal se atiende aquí.
+function serveIPC() {
+  for (const [channel, fn] of handlers) ipcMain.handle(channel, fn)
+}
+
+// En una terminal: cada canal se manda a la principal, salvo lo que depende de esta computadora.
+function serveTerminalIPC() {
+  const printer = require('./services/printer')
+  const remote = (e, channel, ...args) => terminal.call(channel, args, e.sender.id)
+  const toPrincipal = (url) => url && url.replace(/^http:\/\/localhost:\d+/, terminal.baseUrl())
+  const onPrincipal = (what) => () => { throw new Error(`${what} se hace en la computadora principal (${terminal.config().principal_name || terminal.config().host})`) }
+
+  const local = {
+    'print:printers': () => printer.getPrinters(mainWindow),
+    'print:html': async (e, html, registerId) =>
+      printer.printHtml(html, { deviceName: await remote(e, 'print:target', registerId) }),
+    'print:order': async (e, saleId) => {
+      const job = await remote(e, 'print:orderJob', saleId)
+      try {
+        const r = await printer.printHtml(job.html, { deviceName: job.deviceName })
+        await remote(e, 'print:orderDone', job.job_id, r.ok ? null : 'No se imprimió')
+        return r
+      } catch (err) {
+        await remote(e, 'print:orderDone', job.job_id, err.message).catch(() => {})
+        throw err
+      }
+    },
+    'print:comanda': async (e, saleId) => {
+      const job = await remote(e, 'print:comandaJob', saleId)
+      const r = await printer.printHtml(job.html, { deviceName: job.deviceName })
+      if (r.ok) await remote(e, 'print:comandaDone', saleId)
+      return r
+    },
+    'settings:backup': onPrincipal('El respaldo'),
+    'import:pickMicrosip': onPrincipal('La importación de Microsip'),
+    'import:microsipPreview': onPrincipal('La importación de Microsip'),
+    'import:microsipApply': onPrincipal('La importación de Microsip'),
+    'auth:openTabla': async (e, stationId) => toPrincipal(await remote(e, 'auth:openTabla', stationId)),
+    'tablas:info': async (e) => {
+      const info = await remote(e, 'tablas:info')
+      return { ...info, local: toPrincipal(info.local) }
+    },
+    'tablas:openWindow': async (e) => {
+      const info = await remote(e, 'tablas:info')
+      return openTablaWindow(toPrincipal(info.local))
+    },
+    // Configuración → Computadoras en la terminal
+    'net:status': () => terminal.status(),
+    'net:discover': () => require('./server/discovery').discover(),
+    'net:setAddress': (_, data) => terminal.setAddress(data || {}),
+    'net:disconnect': (_, pin) => disconnectTerminal(pin),
+  }
+
+  for (const channel of new Set([...handlers.keys(), ...Object.keys(local)])) {
+    ipcMain.handle(channel, (e, ...args) => (local[channel] ? local[channel](e, ...args) : remote(e, channel, ...args)))
+  }
+}
+
+// Se reinicia para arrancar en el otro modo (en pruebas solo se cierra: MEETWARE_NO_RELAUNCH).
+function restartApp() {
+  setTimeout(() => {
+    if (!process.env.MEETWARE_NO_RELAUNCH) app.relaunch()
+    app.exit(0)
+  }, 300)
+}
+
+// Dejar de usar la principal: se pide el PIN de administrador de esta computadora (su propia base).
+async function disconnectTerminal(pin) {
+  setupDB()
+  require('./services/auth').verifyAdminPin(pin)
+  terminal.stop()
+  terminalClient.removeConfig(app.getPath('userData'))
+  restartApp()
+  return { ok: true }
+}
+
+function startTerminal() {
+  const printer = require('./services/printer')
+  terminal = terminalClient.createTerminalClient({
+    dir: app.getPath('userData'), version,
+    getPrinters: () => (mainWindow ? printer.getPrinters(mainWindow) : []),
+    printHtml: (html, opts) => printer.printHtml(html, opts),
+    onStatus: (status) => mainWindow?.webContents.send('net:status', status),
+  })
+  serveTerminalIPC()
+  terminal.start()
+}
+
+function startPrincipal() {
+  setupDB()
+  serveIPC()
+  const queue = require('./services/printQueue')
+  queue.recover()
+  printQueue = queue.createPrintQueue({ print: (job) => printHere(renderJob(job)).then(r => {
+    if (r.ok && job.kind === 'comanda') require('./services/sales').markComandaPrinted(job.sale_id)
+    return r
+  }) })
+  printQueue.run().catch(() => {})
+  restartTablaServer()
+  require('./services/branchSync').startSchedule() // cada 5 min, si esta caja envía a la matriz
 }
 
 function createWindow() {
@@ -378,14 +597,10 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  setupDB()
   registerIPC()
-  const queue = require('./services/printQueue')
-  queue.recover()
-  printQueue = queue.createPrintQueue({ print: (id) => printOrder(id) })
-  printQueue.run().catch(() => {})
-  restartTablaServer()
-  require('./services/branchSync').startSchedule() // cada 5 min, si esta caja envía a la matriz
+  // terminal.json existe → esta computadora usa la base de otra (MEETWARE_DB_PATH en pruebas la ignora).
+  if (!process.env.MEETWARE_DB_PATH && terminalClient.loadConfig(app.getPath('userData'))) startTerminal()
+  else startPrincipal()
   createWindow()
 
   app.on('activate', () => {

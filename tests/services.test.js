@@ -1137,7 +1137,9 @@ test('buscar productos: clave exacta primero, sin acentos y sin elegir cuando ha
 
 // ─── Impresión automática de órdenes ────────────────────────────────
 
-const jobOf = (saleId) => getDB().prepare('SELECT * FROM print_jobs WHERE sale_id = ?').get(saleId)
+const jobOf = (saleId, kind = 'orden') => getDB().prepare('SELECT * FROM print_jobs WHERE sale_id = ? AND kind = ?').get(saleId, kind)
+// Reloj de prueba: cada lectura avanza más que el tiempo de espera entre reintentos.
+const fastClock = () => { let t = 0; return () => (t += printQueue.RETRY_MS + 1) }
 
 function printSetup() {
   const p = kg('Bistec', 20000, { stock: 10 })
@@ -1165,8 +1167,8 @@ test('cada orden se imprime una vez en la impresora de su caja y una impresora n
   const printed = []
   let cajaOk = false
   const queue = printQueue.createPrintQueue({
-    retryMs: 999999,
-    print: async (id) => {
+    retryMs: 999999, now: fastClock(),
+    print: async ({ sale_id: id }) => {
       const printer = registers.printerFor(sales.getById(id).register_id)
       if (printer === 'EPSON Caja' && !cajaOk) throw new Error('Sin papel')
       printed.push([id, printer])
@@ -1192,7 +1194,7 @@ test('si no se puede imprimir se avisa en la caja; lo cobrado o cancelado ya no 
   const cancelled = toCaja()
   sales.cancel(cancelled.id, 'Se fue el cliente', 1)
   let calls = 0
-  const queue = printQueue.createPrintQueue({ retryMs: 999999, print: async () => { calls++; return { ok: false } } })
+  const queue = printQueue.createPrintQueue({ retryMs: 999999, now: fastClock(), print: async () => { calls++; return { ok: false } } })
   for (let i = 0; i < printQueue.MAX_ATTEMPTS + 2; i++) await queue.run()
   queue.stop()
   assert.equal(calls, printQueue.MAX_ATTEMPTS)

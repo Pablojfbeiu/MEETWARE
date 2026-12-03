@@ -4,9 +4,10 @@ import PriceLists from './PriceLists'
 import ImportMicrosip from './ImportMicrosip'
 import Tablas from './Tablas'
 import Sucursales from './Sucursales'
+import Computadoras from './Computadoras'
 import useAppStore from '../../stores/appStore'
 import AdminGate from '../../components/AdminGate'
-import { ClipboardIcon, SwapIcon } from '../../components/icons'
+import { ClipboardIcon, SwapIcon, ComputerIcon } from '../../components/icons'
 import { printTicket } from '../../components/dialogs'
 import { saleTicketHtml } from '../../utils/tickets'
 import { refreshSettings } from '../../utils/session'
@@ -19,6 +20,7 @@ const TABS = [
   { id: 'registers', label: 'Cajas',      icon: CashIcon },
   { id: 'prices',    label: 'Listas de precios', icon: MeatIcon },
   { id: 'tablas',    label: 'Tablas', icon: ClipboardIcon },
+  { id: 'computadoras', label: 'Computadoras', icon: ComputerIcon },
   { id: 'sucursales', label: 'Sucursales', icon: SwapIcon },
   { id: 'scale',     label: 'Báscula',    icon: ScaleIcon },
   { id: 'printer',   label: 'Impresora',  icon: PrinterIcon },
@@ -231,6 +233,12 @@ export default function Settings() {
           {tab === 'tablas' && (
             <TabSection title="Tablas de carniceros">
               <Tablas />
+            </TabSection>
+          )}
+
+          {tab === 'computadoras' && (
+            <TabSection title="Computadoras de la sucursal">
+              <Computadoras />
             </TabSection>
           )}
 
@@ -508,18 +516,26 @@ function PrinterSettings({ settings, setSetting }) {
 
 function RegistersSettings() {
   const [registers, setRegisters] = useState([])
-  const [printers, setPrinters]   = useState([])
+  const [computers, setComputers] = useState([])  // terminales conectadas
+  const [printers, setPrinters]   = useState({})  // computadora ('' = principal) → impresoras instaladas ahí
   const [kind, setKind]           = useState('mostrador')
   const [name, setName]           = useState('')
   const [error, setError]         = useState('')
 
-  useEffect(() => {
-    load()
-    window.electronAPI.getPrinters().then(setPrinters).catch(() => {})
-  }, [])
+  useEffect(() => { load() }, [])
 
+  // Las impresoras de cada caja son las de la computadora que la imprime (la principal o una terminal).
   async function load() {
-    setRegisters(await window.electronAPI.getRegisters())
+    const [regs, terms] = await Promise.all([
+      window.electronAPI.getRegisters(),
+      window.electronAPI.getTerminals().catch(() => []),
+    ])
+    const active = terms.filter(t => t.active)
+    setRegisters(regs)
+    setComputers(active)
+    const lists = await Promise.all(['', ...active.map(t => t.id)].map(id =>
+      window.electronAPI.getComputerPrinters(id || null).then(list => [id, list]).catch(() => [id, []])))
+    setPrinters(Object.fromEntries(lists))
   }
 
   async function run(fn) {
@@ -554,15 +570,18 @@ function RegistersSettings() {
               <p className="text-xs text-[#555] mt-0.5">
                 {r.kind === 'pedidos' ? 'Pedidos (domicilio / recoger)' : 'Mostrador'} · {r.session_id ? `abierta por ${r.user_name}` : r.active ? 'habilitada' : 'deshabilitada'}
               </p>
-              <select value={r.printer_name} aria-label={`Impresora de ${r.name}`}
-                onChange={e => run(() => window.electronAPI.updateRegister(r.id, { printer_name: e.target.value }))}
-                className="mt-2 text-xs text-[#CCC] bg-[#252525] px-2 py-1 rounded max-w-[220px]">
-                <option value="">Impresora general</option>
-                {r.printer_name && !printers.some(p => p.name === r.printer_name) && (
-                  <option value={r.printer_name}>{r.printer_name} (no se encuentra)</option>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {computers.length > 0 && (
+                  <select value={r.print_terminal_id || ''} aria-label={`Computadora que imprime ${r.name}`}
+                    onChange={e => run(() => window.electronAPI.updateRegister(r.id, { print_terminal_id: e.target.value ? Number(e.target.value) : null }))}
+                    className="text-xs text-[#CCC] bg-[#252525] px-2 py-1 rounded max-w-[200px]">
+                    <option value="">Imprime en: la principal</option>
+                    {computers.map(t => <option key={t.id} value={t.id}>Imprime en: {t.name}</option>)}
+                  </select>
                 )}
-                {printers.map(p => <option key={p.name} value={p.name}>{p.displayName}</option>)}
-              </select>
+                <RegisterPrinter register={r} printers={printers[r.print_terminal_id || ''] || []}
+                  onChange={(printer_name) => run(() => window.electronAPI.updateRegister(r.id, { printer_name }))} />
+              </div>
             </div>
             <div className="flex items-center gap-4">
             <button onClick={() => run(() => window.electronAPI.updateRegister(r.id, { kind: r.kind === "pedidos" ? "mostrador" : "pedidos" }))}
@@ -579,6 +598,19 @@ function RegistersSettings() {
         ))}
       </div>
     </>
+  )
+}
+
+function RegisterPrinter({ register: r, printers, onChange }) {
+  return (
+    <select value={r.printer_name} aria-label={`Impresora de ${r.name}`} onChange={e => onChange(e.target.value)}
+      className="text-xs text-[#CCC] bg-[#252525] px-2 py-1 rounded max-w-[220px]">
+      <option value="">Impresora general</option>
+      {r.printer_name && !printers.some(p => p.name === r.printer_name) && (
+        <option value={r.printer_name}>{r.printer_name} (no se encuentra)</option>
+      )}
+      {printers.map(p => <option key={p.name} value={p.name}>{p.displayName}</option>)}
+    </select>
   )
 }
 

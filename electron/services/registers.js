@@ -34,7 +34,7 @@ function create({ name, kind = 'mostrador' }) {
   return db.prepare('SELECT * FROM registers WHERE id = ?').get(id)
 }
 
-function update(id, { name, active, kind, printer_name }) {
+function update(id, { name, active, kind, printer_name, print_terminal_id }) {
   const db = getDB()
   const reg = db.prepare('SELECT * FROM registers WHERE id = ?').get(id)
   if (!reg) throw new Error('Caja no encontrada')
@@ -50,6 +50,15 @@ function update(id, { name, active, kind, printer_name }) {
 
   if (printer_name !== undefined) {
     db.prepare('UPDATE registers SET printer_name = ? WHERE id = ?').run(String(printer_name ?? '').trim(), id)
+  }
+
+  // Computadora que imprime sus órdenes (null = la principal). Cambiarla no cambia la impresora elegida.
+  if (print_terminal_id !== undefined) {
+    const t = print_terminal_id === null || print_terminal_id === '' ? null : Number(print_terminal_id)
+    if (t !== null && !db.prepare('SELECT 1 FROM terminals WHERE id = ? AND active = 1').get(t)) {
+      throw new Error('Esa computadora no está conectada')
+    }
+    db.prepare('UPDATE registers SET print_terminal_id = ? WHERE id = ?').run(t, id)
   }
 
   if (kind !== undefined) {

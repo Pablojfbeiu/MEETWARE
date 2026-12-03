@@ -8,7 +8,7 @@ const stations = require('./stations')
 const { canOpenRegister } = require('./roles')
 
 // Antes de entrar con PIN.
-const PUBLIC = new Set(['app:now', 'settings:get', 'auth:users', 'auth:login', 'auth:logout', 'auth:current'])
+const PUBLIC = new Set(['app:now', 'settings:get', 'auth:users', 'auth:login', 'auth:logout', 'auth:current', 'net:status'])
 
 // Cualquiera que ya entró.
 const LOGGED = new Set(['auth:places', 'auth:openTabla', 'auth:adminStatus', 'auth:lockAdmin'])
@@ -22,6 +22,8 @@ const SELLERS = new Set([
   'customers:addPayment', 'customers:statement',
   'cash:open', 'cash:close', 'cash:getOpen', 'cash:getById', 'cash:getAll', 'cash:summary',
   'print:html', 'print:comanda', 'print:order',
+  // Desde una terminal: la principal arma el ticket y la terminal lo imprime.
+  'print:target', 'print:orderJob', 'print:orderDone', 'print:comandaJob', 'print:comandaDone',
 ])
 
 // Encargado: registrar lo que llega. main.js le quita los costos.

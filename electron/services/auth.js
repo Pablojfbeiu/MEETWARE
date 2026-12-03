@@ -47,6 +47,11 @@ class AdminSessions {
     this.sessions.delete(key)
   }
 
+  // Olvida las ventanas cuya llave cumpla la condición (las de una terminal que se reinició o se quitó).
+  forget(test) {
+    for (const key of [...this.sessions.keys()]) if (test(String(key))) this.sessions.delete(key)
+  }
+
   status(key) {
     const s = this.sessions.get(key)
     if (!s || s.until < this.now()) {
@@ -94,6 +99,10 @@ class Logins {
 
   logout(key) {
     this.users.delete(key)
+  }
+
+  forget(test) {
+    for (const key of [...this.users.keys()]) if (test(String(key))) this.users.delete(key)
   }
 
   current(key) {

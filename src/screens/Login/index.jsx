@@ -38,10 +38,13 @@ function Title({ children, back }) {
 function People({ onPick }) {
   const [people, setPeople] = useState(null)
   const [error, setError]   = useState('')
+  const connected = useAppStore(s => s.net?.mode !== 'terminal' || s.net.connected) // terminal: se vuelve a pedir al reconectar
 
   useEffect(() => {
+    if (!connected) return
+    setError('')
     window.electronAPI.getLoginUsers().then(setPeople).catch(err => setError(err.message))
-  }, [])
+  }, [connected])
 
   return (
     <>

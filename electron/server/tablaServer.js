@@ -1,5 +1,6 @@
 /**
- * Servidor de la red local para las tablas de carniceros y los pedidos.
+ * Servidor de la red local: tablas de carniceros y pedidos (si están activas) y, con extraRoutes,
+ * la API de las otras computadoras de la sucursal (server/terminalApi.js).
  * Las tablas (tablet, celular u otra PC) abren http://<ip-de-la-caja>:<puerto>/tabla.html.
  * Solo expone lo que una tabla necesita: entrar con PIN, ver cortes, mandar órdenes o pedidos a su caja
  * y, en una tabla de preparación, ver los pedidos por preparar, marcarlos como hechos e imprimir la comanda.
@@ -22,6 +23,7 @@ const SESSION_HOURS = 12
 const MAX_FAILS = 5
 const LOCK_MS = 60000
 const MAX_BODY = 100 * 1024
+const MAX_TERMINAL_BODY = 2 * 1024 * 1024 // una terminal manda órdenes y configuración completas
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -52,7 +54,7 @@ function clock() {
  * printComanda(saleId) imprime la comanda en la impresora de la caja (lo pasa main.js;
  * en pruebas se sustituye). Sin ella, imprimir comandas responde que no está disponible.
  */
-function createTablaServer({ staticDir, printComanda = null, onOrder = null }) {
+function createTablaServer({ staticDir, printComanda = null, onOrder = null, tablas = true, extraRoutes = {} }) {
   const tokens = new Map()   // token → { station_id, user_id, user_name, expires }
   const fails = new Map()    // ip → { count, until }
   const root = staticDir ? path.resolve(staticDir) : null
@@ -66,12 +68,12 @@ function createTablaServer({ staticDir, printComanda = null, onOrder = null }) {
     res.end(JSON.stringify(body))
   }
 
-  const readBody = (req) => new Promise((resolve, reject) => {
+  const readBody = (req, limit = MAX_BODY) => new Promise((resolve, reject) => {
     let size = 0
     const chunks = []
     req.on('data', c => {
       size += c.length
-      if (size > MAX_BODY) { reject(new HttpError(413, 'Solicitud demasiado grande')); req.destroy() } else chunks.push(c)
+      if (size > limit) { reject(new HttpError(413, 'Solicitud demasiado grande')); req.destroy() } else chunks.push(c)
     })
     req.on('end', () => {
       if (!chunks.length) return resolve({})
@@ -196,13 +198,12 @@ function createTablaServer({ staticDir, printComanda = null, onOrder = null }) {
       const { station } = prepStation(req)
       const sale = ownOrder(station, body.id)
       if (!printComanda) throw new HttpError(503, 'La impresión de comandas no está disponible')
-      await printComanda(sale.id)
-      return { ok: true }
+      return { ok: true, ...(await printComanda(sale.id)) }
     },
   }
 
   function serveStatic(req, res) {
-    if (!root) return json(res, 404, { error: 'No encontrado' })
+    if (!root || !tablas) return json(res, 404, { error: 'No encontrado' })
     let url
     try { url = decodeURIComponent(new URL(req.url, 'http://x').pathname) } catch { return json(res, 400, { error: 'Ruta inválida' }) }
     if (url === '/' || url === '') url = '/tabla.html'
@@ -221,10 +222,12 @@ function createTablaServer({ staticDir, printComanda = null, onOrder = null }) {
     let pathname
     try { pathname = new URL(req.url, 'http://x').pathname } catch { return json(res, 400, { error: 'Ruta inválida' }) }
     if (!pathname.startsWith('/api/')) return serveStatic(req, res)
-    const handler = routes[`${req.method} ${pathname}`]
-    if (!handler) return json(res, 404, { error: 'No encontrado' })
+    const route = `${req.method} ${pathname}`
+    const handler = extraRoutes[route] || (tablas && routes[route])
+    if (!handler) return json(res, 404, { error: tablas ? 'No encontrado' : 'Las tablas están apagadas' })
     try {
-      const body = req.method === 'POST' ? await readBody(req) : {}
+      const limit = pathname.startsWith('/api/terminal/') ? MAX_TERMINAL_BODY : MAX_BODY
+      const body = req.method === 'POST' ? await readBody(req, limit) : {}
       json(res, 200, await handler(req, body))
     } catch (err) {
       json(res, err.status || 400, { error: err.message })

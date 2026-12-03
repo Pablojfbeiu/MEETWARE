@@ -121,6 +121,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getTablasInfo:    ()         => invoke('tablas:info'),
   openTablaWindow:  ()         => invoke('tablas:openWindow'),
 
+  // Varias computadoras en la sucursal (principal y terminales)
+  getNetStatus:     ()         => invoke('net:status'),
+  onNetStatus: (callback) => {
+    const handler = (_event, status) => callback(status)
+    ipcRenderer.on('net:status', handler)
+    return () => ipcRenderer.removeListener('net:status', handler)
+  },
+  getTerminals:     ()         => invoke('net:terminals'),
+  startPairing:     ()         => invoke('net:startPairing'),
+  cancelPairing:    ()         => invoke('net:cancelPairing'),
+  renameTerminal:   (id, name) => invoke('net:renameTerminal', id, name),
+  revokeTerminal:   (id)       => invoke('net:revokeTerminal', id),
+  getComputerPrinters: (terminalId) => invoke('net:printers', terminalId),
+  discoverPrincipals: ()       => invoke('net:discover'),
+  connectToPrincipal: (data)   => invoke('net:connect', data),
+  setPrincipalAddress: (data)  => invoke('net:setAddress', data),
+  disconnectTerminal: (pin)    => invoke('net:disconnect', pin),
+
   // Reloj del sistema operativo ('YYYY-MM-DD HH:MM:SS')
   getNow:         ()           => invoke('app:now'),
 

@@ -23,6 +23,10 @@ const useAppStore = create((set) => ({
   // Administrador desbloqueado en esta ventana ({ id, name, until } | null).
   admin: null,
   setAdmin: (admin) => set({ admin }),
+
+  // Red de la sucursal: { mode: 'principal' | 'terminal', connected, ... } (ver electron/net/terminalClient.js).
+  net: null,
+  setNet: (net) => set({ net }),
 }))
 
 export default useAppStore
