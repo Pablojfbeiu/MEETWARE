@@ -24,6 +24,18 @@ TABLAS DE CARNICEROS (opcional)
 - En Configuracion > Tablas agrega las tablas. Ahi aparece la direccion que se abre en el
   navegador de cada tablet (algo como http://192.168.1.20:4500/tabla.html).
 
+VARIAS COMPUTADORAS EN LA SUCURSAL (opcional)
+- Una computadora es la PRINCIPAL: guarda todos los datos. Las demas (otra caja, pedidos)
+  usan los datos de la principal por cable o Wi-Fi. Todas deben estar en el mismo modem.
+- Instala Meetware igual en todas, con la MISMA version.
+- En la principal: Configuracion > Computadoras > "Generar codigo" (6 numeros, sirve 10 minutos).
+- En la otra: entra con Admin / 1234, Configuracion > Computadoras > "Usar los datos de otra
+  computadora" > "Buscar en la red" (o escribe la direccion que muestra la principal), el codigo y
+  un nombre como "Caja 2". Meetware se reinicia y ya trabaja con los datos de la principal.
+- El Firewall de Windows preguntara en las dos: permite "Redes privadas" (puertos 4500 y 4501).
+- En Configuracion > Cajas elige en que computadora imprime cada caja y con que impresora.
+- La principal debe estar prendida mientras las demas trabajan.
+
 DONDE QUEDAN LOS DATOS
 - %APPDATA%\Meetware\meetware.db
   (escribe %APPDATA%\Meetware en la barra de direcciones del Explorador de archivos)
