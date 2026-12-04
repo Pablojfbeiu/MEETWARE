@@ -395,24 +395,65 @@ async function main() {
   check(denied.length === 0, `el sistema rechaza lo que no es de la cajera${denied.length ? ': ' + denied.join(', ') : ''}`)
   await shot(page, 'cajera')
 
-  // ─── Juan (carnicero de caja) entra a su tabla dentro de la app ───
+  // ─── Los carniceros no entran por la app: usan su tabla ───
   await page.click('button:text-is("Salir")')
-  await enter('Juan', '5555')
+  await page.waitForSelector('text=¿Quién eres?')
+  check(await page.locator('[data-person="Juan"]').count() === 0, 'los carniceros no aparecen en la entrada de la app')
+
+  // ─── Esta computadora como tabla fija: abre la tabla y el carnicero entra en ella ───
+  const exitFixed = async () => {
+    await page.click('[data-exit-fixed]')
+    await page.fill('input[aria-label="PIN del dueño"]', '0000')
+    await page.click('button:has-text("Quitar uso fijo")')
+    await page.waitForSelector('text=PIN de administrador incorrecto')
+    await page.fill('input[aria-label="PIN del dueño"]', '1234')
+    await page.click('button:has-text("Quitar uso fijo")')
+    await page.waitForSelector('text=¿Quién eres?')
+  }
+  await enter('Admin', '1234', 'Administración')
+  await page.evaluate(async () => {
+    const [st] = (await window.electronAPI.getStations()).filter(s => s.name === 'Tabla 1')
+    await window.electronAPI.setFixedUse({ use: 'tabla', station_id: st.id })
+  })
+  await page.reload()
   const frame = page.frameLocator('iframe[title="Tabla"]')
+  await frame.locator('text=/Orden para Caja 1|Tabla 1 · ¿Quién eres\\?/').first().waitFor()
+  if (await frame.locator('text=Orden para Caja 1').count()) await frame.locator('button:text-is("Salir")').click() // sesión de la ventana de tabla anterior
+  await frame.locator('text=Tabla 1 · ¿Quién eres?').waitFor()
+  check(await page.evaluate(() => window.electronAPI.getCurrentUser()) === null, 'al poner el uso fijo, el dueño sale de la app')
+  await frame.locator('button:has-text("Juan")').click()
+  for (const d of '5555') await frame.locator(`button:text-is("${d}")`).click()
+  await frame.locator('button:has-text("Entrar")').click()
   await frame.locator('button:has-text("Molida especial")').click()
   await frame.locator('button:text-is("2")').click()
   await frame.locator('button:has-text("Agregar")').click()
   const inner = page.frames().find(f => f.url().includes('/tabla.html'))
-  check(await fullWidth(page) && await fullWidth(inner), 'la tabla ocupa toda la ventana')
-  await shot(page, 'tabla-en-la-app')
+  check(await fullWidth(inner), 'la tabla fija ocupa toda la ventana')
+  await shot(page, 'tabla-fija')
   await frame.locator('button:has-text("Mandar a Caja 1")').click()
   await frame.locator('text=Orden enviada a Caja 1').waitFor()
-  const butcher = await page.evaluate(() => window.electronAPI.getSales({}).then(() => 'permitido', e => e.message))
-  check(/no tiene permiso/.test(butcher), 'el carnicero manda órdenes a la caja y no puede ver ventas')
   await page.reload()
+  await frame.locator('text=Orden para Caja 1').waitFor()
   await frame.locator('button:text-is("Salir")').click()
-  await page.waitForSelector('text=¿Quién eres?')
-  check(true, 'al recargar sigue en su tabla y al salir regresa a la entrada')
+  await frame.locator('text=Tabla 1 · ¿Quién eres?').waitFor()
+  check(true, 'al recargar sigue en su tabla y al salir regresa a la entrada de la tabla')
+  await exitFixed()
+  check(true, 'el uso fijo se quita solo con el PIN del dueño')
+
+  // ─── Esta computadora como caja fija: pregunta quién atiende y abre esa caja ───
+  await enter('Admin', '1234', 'Administración')
+  await page.evaluate(() => window.electronAPI.setFixedUse({ use: 'caja', register_id: 1 }))
+  await page.reload()
+  await page.waitForSelector('text=Caja 1 · ¿Quién atiende hoy?')
+  const people = await page.$$eval('[data-person]', els => els.map(e => e.dataset.person))
+  check(people.join() === 'Rosa', `caja fija: solo aparecen las cajeras (${people.join(', ')})`)
+  await shot(page, 'caja-fija')
+  await enter('Rosa', '1111')
+  await page.waitForSelector('text=Nueva venta')
+  check(true, 'la cajera entra directo a su caja')
+  await page.click('button:text-is("Salir")')
+  await page.waitForSelector('text=Caja 1 · ¿Quién atiende hoy?')
+  await exitFixed()
 
   // ─── Beto (encargado) registra lo que llega sin ver costos ───
   await enter('Beto', '4444')

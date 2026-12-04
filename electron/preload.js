@@ -139,6 +139,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setPrincipalAddress: (data)  => invoke('net:setAddress', data),
   disconnectTerminal: (pin)    => invoke('net:disconnect', pin),
 
+  // Uso fijo de esta computadora: siempre tabla o siempre caja
+  getFixedUse:      ()         => invoke('fixedUse:get'),
+  setFixedUse:      (data)     => invoke('fixedUse:set', data),
+  clearFixedUse:    (pin)      => invoke('fixedUse:clear', pin),
+
   // Reloj del sistema operativo ('YYYY-MM-DD HH:MM:SS')
   getNow:         ()           => invoke('app:now'),
 

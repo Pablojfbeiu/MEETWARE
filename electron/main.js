@@ -197,7 +197,7 @@ const handlers = new Map()
 const LOCAL_ONLY = new Set([
   'settings:backup', 'import:pickMicrosip', 'import:microsipPreview', 'import:microsipApply',
   'tablas:openWindow', 'print:printers', 'print:html', 'print:order', 'print:comanda',
-  'net:discover', 'net:connect',
+  'net:discover', 'net:connect', 'fixedUse:get', 'fixedUse:set', 'fixedUse:clear',
 ])
 
 // Llamada de una ventana de una terminal: se atiende como si fuera una ventana de aquí, con su propia llave.
@@ -369,7 +369,8 @@ function registerIPC() {
   }))
 
   // Entrada: persona → PIN → qué va a abrir
-  handle('auth:users',   ()  => users.getActive())
+  // Los carniceros entran en las tablas, no en la app (SCRUM-44).
+  handle('auth:users',   ()  => users.getActive().filter(u => !require('./services/roles').isButcher(u.role)))
   handle('auth:current', (e) => me(e))
   handle('auth:login',   (e, userId, pin) => {
     const user = logins.login(e.sender.id, userId, pin)
@@ -469,6 +470,60 @@ function registerIPC() {
     restartApp()
     return { ok: true }
   }))
+
+  // PIN del dueño sin haber entrado (para quitar el uso fijo de una computadora). Pocos intentos para todas.
+  handle('auth:checkAdminPin', (_, pin) => checkAdminPin(pin))
+
+  // Uso fijo de esta computadora (tabla o caja). Solo para sus propias ventanas: LOCAL_ONLY.
+  handle('fixedUse:get',   () => fixedUseInfo(localTablaUrl()))
+  // Al ponerlo, el dueño sale: la ventana empieza en la entrada de su uso fijo.
+  handle('fixedUse:set',   admin((e, data) => {
+    const fixed = setFixedUse(data, { stations: require('./services/stations').getAll(), registers: require('./services/registers').getAll() })
+    logins.logout(e.sender.id)
+    adminSessions.lock(e.sender.id)
+    return fixed
+  }))
+  handle('fixedUse:clear', (_, pin) => { checkAdminPin(pin); return setFixedUse(null) })
+}
+
+// ─── Uso fijo de esta computadora ─────────────────────────────────────
+const fixedUse = require('./services/fixedUse')
+// En pruebas (MEETWARE_DB_PATH) junto a la base de prueba, para no tocar la configuración real.
+const dataDir = () => (process.env.MEETWARE_DB_PATH ? path.dirname(process.env.MEETWARE_DB_PATH) : app.getPath('userData'))
+
+function fixedUseInfo(tablaUrl) {
+  const fixed = fixedUse.load(dataDir())
+  if (!fixed) return null
+  const url = fixed.use === 'tabla' && tablaUrl ? `${tablaUrl}#fijo=${fixed.station.id}` : null
+  return { ...fixed, roles: fixedUse.roles(fixed), url }
+}
+
+// data null = uso normal. Al cambiar, la ventana pasa a pantalla completa (tabla) o normal.
+function setFixedUse(data, lists) {
+  const dir = dataDir()
+  const fixed = data ? fixedUse.save(dir, fixedUse.build(data, lists)) : (fixedUse.clear(dir), null)
+  if (app.isPackaged && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: !!fixed?.open_at_login })
+  applyFixedWindow(fixed)
+  return fixed
+}
+
+function applyFixedWindow(fixed = fixedUse.load(dataDir())) {
+  if (!mainWindow) return
+  mainWindow.setFullScreen(fixed?.use === 'tabla')
+  if (fixed?.use === 'caja') mainWindow.maximize()
+}
+
+const adminPinFails = { count: 0, until: 0 }
+function checkAdminPin(pin) {
+  if (adminPinFails.until > Date.now()) throw new Error('Demasiados intentos. Espera un minuto.')
+  try {
+    require('./services/auth').verifyAdminPin(pin)
+  } catch (err) {
+    if (++adminPinFails.count >= 5) Object.assign(adminPinFails, { count: 0, until: Date.now() + 60000 })
+    throw err
+  }
+  adminPinFails.count = 0
+  return { ok: true }
 }
 
 // En la principal: cada canal se atiende aquí.
@@ -522,6 +577,16 @@ function serveTerminalIPC() {
     'net:discover': () => require('./server/discovery').discover(),
     'net:setAddress': (_, data) => terminal.setAddress(data || {}),
     'net:disconnect': (_, pin) => disconnectTerminal(pin),
+    // Uso fijo: se guarda en esta computadora; las tablas y cajas, y el PIN del dueño, los da la principal.
+    'fixedUse:get': () => fixedUseInfo(`${terminal.baseUrl()}/tabla.html`), // antes de entrar: sin preguntar a la principal
+    'fixedUse:set': async (e, data) => {
+      if (!(await remote(e, 'auth:adminStatus'))) throw new Error('Solo el administrador puede hacer esto. Desbloquea con el PIN de administrador.')
+      const [stations, registers] = await Promise.all([remote(e, 'stations:getAll'), remote(e, 'registers:getAll')])
+      const fixed = setFixedUse(data, { stations, registers })
+      await remote(e, 'auth:logout')
+      return fixed
+    },
+    'fixedUse:clear': async (e, pin) => { await remote(e, 'auth:checkAdminPin', pin); return setFixedUse(null) },
   }
 
   for (const channel of new Set([...handlers.keys(), ...Object.keys(local)])) {
@@ -604,6 +669,8 @@ function createWindow() {
     const allowed = /^http:\/\/localhost(:\d+)?$/.test(origin) || (terminal && origin === terminal.baseUrl())
     done({ cancel: !allowed })
   })
+
+  applyFixedWindow()
 
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173')

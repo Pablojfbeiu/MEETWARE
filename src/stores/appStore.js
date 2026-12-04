@@ -27,6 +27,10 @@ const useAppStore = create((set) => ({
   // Red de la sucursal: { mode: 'principal' | 'terminal', connected, ... } (ver electron/net/terminalClient.js).
   net: null,
   setNet: (net) => set({ net }),
+
+  // Uso fijo de esta computadora (electron/services/fixedUse.js): null = normal.
+  fixed: null,
+  setFixed: (fixed) => set({ fixed }),
 }))
 
 export default useAppStore

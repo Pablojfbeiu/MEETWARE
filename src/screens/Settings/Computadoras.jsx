@@ -92,6 +92,8 @@ function PrincipalPanel() {
         sucursal (otra caja, pedidos, tablas) se conectan a ella por cable o wifi y trabajan con los mismos datos.
       </Note>
 
+      <FixedUseSection />
+
       <Section title="Conexión en la red">
         <label className="flex items-center gap-3 text-sm text-[#CCC]">
           <input type="checkbox" checked={status.enabled} onChange={e => toggle(e.target.checked)} className="accent-[#C0392B] w-4 h-4" />
@@ -291,6 +293,8 @@ export function TerminalPanel({ status }) {
         <p className="text-sm text-[#E0A030]">Esta tiene Meetware {status.version} y la principal {status.principal_version}: instala la misma versión en las dos.</p>
       )}
 
+      <FixedUseSection />
+
       <Section title="Dirección de la principal">
         <Note>Si cambió de dirección y no se encontró sola, búscala o escríbela.</Note>
         <AddressFields form={form} set={set} found={found} onPick={p => setForm({ host: p.host, port: String(p.port) })}
@@ -310,5 +314,78 @@ export function TerminalPanel({ status }) {
       </Section>
       <ErrorText>{error}</ErrorText>
     </div>
+  )
+}
+
+// ─── Uso fijo de esta computadora (en la principal y en las terminales) ───
+
+const stationLabel = (s) =>
+  s.kind === 'preparacion' ? `prepara pedidos de ${s.register_name}`
+  : s.register_kind === 'pedidos' ? `toma pedidos para ${s.register_name}` : `manda a ${s.register_name}`
+
+function FixedUseSection() {
+  const [lists, setLists] = useState(null) // { stations, registers }
+  const [form, setForm]   = useState({ choice: '', open_at_login: false })
+  const [error, setError] = useState('')
+  const [busy, setBusy]   = useState(false)
+
+  useEffect(() => {
+    Promise.all([window.electronAPI.getStations(), window.electronAPI.getRegisters(), window.electronAPI.getFixedUse()])
+      .then(([stations, registers, fixed]) => {
+        setLists({ stations: stations.filter(s => s.register_active), registers: registers.filter(r => r.active) })
+        if (fixed) setForm({ choice: fixed.use === 'tabla' ? `tabla:${fixed.station.id}` : `caja:${fixed.register.id}`, open_at_login: !!fixed.open_at_login })
+      })
+      .catch(err => setError(err.message))
+  }, [])
+
+  async function save() {
+    if (!form.choice) return
+    const [use, id] = form.choice.split(':')
+    setBusy(true)
+    setError('')
+    try {
+      await window.electronAPI.setFixedUse({ use, [use === 'tabla' ? 'station_id' : 'register_id']: Number(id), open_at_login: form.open_at_login })
+      window.location.reload() // arranca ya en su uso fijo
+    } catch (err) {
+      setError(err.message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Section title="Uso fijo de esta computadora">
+      <Note>
+        Si esta computadora siempre es la misma tabla o la misma caja, al prenderla abre directo eso. Una tabla entra en pantalla
+        completa y el carnicero escribe su PIN en ella. Una caja pregunta qué cajera o secretaria atiende ese día y abre esa caja.
+        Para quitarlo se pide el PIN del dueño.
+      </Note>
+      {!lists ? <ErrorText>{error}</ErrorText> : (
+        <>
+          <select value={form.choice} onChange={e => setForm(f => ({ ...f, choice: e.target.value }))} className={`${INPUT} !w-96`} aria-label="Uso fijo">
+            <option value="">Normal: cada quien elige qué abrir</option>
+            {lists.registers.length > 0 && (
+              <optgroup label="Caja">
+                {lists.registers.map(r => <option key={r.id} value={`caja:${r.id}`}>{r.name} ({r.kind === 'pedidos' ? 'pedidos' : 'mostrador'})</option>)}
+              </optgroup>
+            )}
+            {lists.stations.length > 0 && (
+              <optgroup label="Tabla">
+                {lists.stations.map(s => <option key={s.id} value={`tabla:${s.id}`}>{s.name} ({stationLabel(s)})</option>)}
+              </optgroup>
+            )}
+          </select>
+          {form.choice && (
+            <label className="flex items-center gap-3 text-sm text-[#CCC]">
+              <input type="checkbox" checked={form.open_at_login} onChange={e => setForm(f => ({ ...f, open_at_login: e.target.checked }))} className="accent-[#C0392B] w-4 h-4" />
+              Abrir Meetware al prender la computadora
+            </label>
+          )}
+          <ErrorText>{error}</ErrorText>
+          <button onClick={save} disabled={!form.choice || busy} className={`${BTN_PRIMARY} px-4 py-2 text-sm`}>
+            {busy ? 'Guardando…' : 'Usar así esta computadora'}
+          </button>
+        </>
+      )}
+    </Section>
   )
 }

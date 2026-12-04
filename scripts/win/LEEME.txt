@@ -36,6 +36,14 @@ VARIAS COMPUTADORAS EN LA SUCURSAL (opcional)
 - En Configuracion > Cajas elige en que computadora imprime cada caja y con que impresora.
 - La principal debe estar prendida mientras las demas trabajan.
 
+COMPUTADORA QUE SIEMPRE ES UNA TABLA O UNA CAJA (opcional)
+- Entra como Admin en esa computadora: Configuracion > Computadoras > "Uso fijo de esta computadora".
+- Elige la tabla o la caja y, si quieres, "Abrir Meetware al prender la computadora".
+- Tabla: abre directo la tabla en pantalla completa; el carnicero entra con su PIN en ella.
+- Caja: al prender pregunta que cajera (o secretaria, si es de pedidos) atiende ese dia y abre esa caja.
+- Los carniceros ya no aparecen en la entrada normal de Meetware: usan su tabla.
+- Para quitarlo: boton "Esta computadora es ... - Cambiar" y el PIN del dueno.
+
 DONDE QUEDAN LOS DATOS
 - %APPDATA%\Meetware\meetware.db
   (escribe %APPDATA%\Meetware en la barra de direcciones del Explorador de archivos)

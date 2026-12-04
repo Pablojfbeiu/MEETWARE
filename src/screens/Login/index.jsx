@@ -4,6 +4,7 @@ import { ErrorText, Spinner } from '../../components/ui'
 import { CashIcon, ClipboardIcon, ChartIcon } from '../../components/icons'
 import { ROLE_LABELS, fmtTime } from '../../utils/format'
 import { openPlace, signOut } from '../../utils/session'
+import { ExitFixed } from './Fixed'
 
 const BIG = 'w-full rounded-xl bg-[#252525] hover:bg-[#333] disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors'
 
@@ -36,6 +37,7 @@ function Title({ children, back }) {
 }
 
 function People({ onPick }) {
+  const fixed = useAppStore(s => s.fixed)
   const [people, setPeople] = useState(null)
   const [error, setError]   = useState('')
   const connected = useAppStore(s => s.net?.mode !== 'terminal' || s.net.connected) // terminal: se vuelve a pedir al reconectar
@@ -43,13 +45,18 @@ function People({ onPick }) {
   useEffect(() => {
     if (!connected) return
     setError('')
-    window.electronAPI.getLoginUsers().then(setPeople).catch(err => setError(err.message))
+    window.electronAPI.getLoginUsers()
+      .then(list => setPeople(fixed?.roles ? list.filter(p => fixed.roles.includes(p.role)) : list)) // caja fija: solo quien la puede abrir
+      .catch(err => setError(err.message))
   }, [connected])
 
   return (
     <>
-      <Title>¿Quién eres?</Title>
+      <Title>{fixed ? `${fixed.register.name} · ¿Quién atiende hoy?` : '¿Quién eres?'}</Title>
       <ErrorText>{error}</ErrorText>
+      {fixed && people?.length === 0 && (
+        <p className="text-center text-[#E0A030] text-lg mb-6">Todavía no hay personas que puedan abrir {fixed.register.name}. El dueño las agrega en Configuración.</p>
+      )}
       {!people ? !error && <Spinner /> : (
         <div className="grid grid-cols-2 gap-3">
           {people.map(p => (
@@ -60,6 +67,7 @@ function People({ onPick }) {
           ))}
         </div>
       )}
+      {fixed && <div className="mt-8 text-center"><ExitFixed fixed={fixed} /></div>}
     </>
   )
 }
@@ -127,6 +135,7 @@ const stationHint = (s) =>
 
 function Places({ user }) {
   const autoOpen = useAppStore(s => s.autoOpen)
+  const fixed = useAppStore(s => s.fixed)
   const [options, setOptions] = useState(null)
   const [error, setError]     = useState('')
 
@@ -135,13 +144,15 @@ function Places({ user }) {
   async function load() {
     try {
       const p = await window.electronAPI.getPlaces()
-      const list = [
+      const all = [
         ...(p.office ? [user.role === 'admin'
           ? { type: 'oficina', name: 'Administración', hint: 'Cortes, inventario, reportes y configuración', icon: ChartIcon, available: true }
           : { type: 'oficina', name: 'Entradas', hint: 'Registrar la mercancía que llega', icon: ChartIcon, available: true }] : []),
         ...p.registers.map(r => ({ type: 'caja', register: r, name: r.name, hint: registerHint(r, user), icon: CashIcon, available: r.available })),
         ...p.stations.map(s => ({ type: 'tabla', station: s, name: s.name, hint: stationHint(s), icon: ClipboardIcon, available: true })),
       ]
+      // Caja fija: solo esa caja.
+      const list = fixed ? all.filter(o => o.type === 'caja' && o.register.id === fixed.register.id) : all
       setOptions(list)
       if (autoOpen && list.length === 1 && list[0].available) await open(list[0])
     } catch (err) {

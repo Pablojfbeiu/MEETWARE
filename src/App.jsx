@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import Login from './screens/Login'
 import TablaFrame from './screens/Login/TablaFrame'
+import { FixedTabla } from './screens/Login/Fixed'
 import Kbd from './components/Kbd'
 import NetBanner from './components/NetBanner'
 import { useShortcuts } from './utils/shortcuts'
@@ -50,12 +51,14 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const user  = useAppStore(s => s.user)
   const place = useAppStore(s => s.place)
+  const fixed = useAppStore(s => s.fixed)
 
   useEffect(() => {
     const sync = () => window.electronAPI.getNow().then(syncClock).catch(() => {})
     const current = window.electronAPI.getCurrentUser().then(useAppStore.getState().setUser).catch(() => {})
     const net = window.electronAPI.getNetStatus().then(useAppStore.getState().setNet).catch(() => {})
-    Promise.all([sync(), refreshSettings(), current, net]).finally(() => setReady(true))
+    const fixedUse = window.electronAPI.getFixedUse().then(useAppStore.getState().setFixed).catch(() => {})
+    Promise.all([sync(), refreshSettings(), current, net, fixedUse]).finally(() => setReady(true))
     // Terminal: al volver la conexión con la principal se recarga la configuración (nombre del negocio, etc.).
     const offNet = window.electronAPI.onNetStatus((status) => {
       const before = useAppStore.getState().net
@@ -70,7 +73,8 @@ export default function App() {
   return (
     <>
       <NetBanner />
-      {!user || !place ? <Login />
+      {fixed?.use === 'tabla' ? <FixedTabla fixed={fixed} />
+        : !user || !place ? <Login />
         : place.type === 'tabla' ? <TablaFrame url={place.url} />
         : <Shell key={`${user.id}-${place.type}-${place.register?.id}`} user={user} place={place} />}
     </>

@@ -8,7 +8,11 @@ const stations = require('./stations')
 const { canOpenRegister } = require('./roles')
 
 // Antes de entrar con PIN.
-const PUBLIC = new Set(['app:now', 'settings:get', 'auth:users', 'auth:login', 'auth:logout', 'auth:current', 'net:status'])
+const PUBLIC = new Set([
+  'app:now', 'settings:get', 'auth:users', 'auth:login', 'auth:logout', 'auth:current', 'net:status',
+  // Uso fijo de esta computadora: se lee antes de entrar; se quita con el PIN del dueño.
+  'auth:checkAdminPin', 'fixedUse:get', 'fixedUse:clear',
+])
 
 // Cualquiera que ya entró.
 const LOGGED = new Set(['auth:places', 'auth:openTabla', 'auth:adminStatus', 'auth:lockAdmin'])
